@@ -38,12 +38,12 @@ class Graph(val context: Context) {
     val settings=context.getSharedPreferences("bsd-settings",Context.MODE_PRIVATE)
     fun analyzer(account:String)=Analyze(store,sessions,research,LocalKnowledge(db.knowledge(),account),DecisionEngine(),System::currentTimeMillis)
     private fun workName(j:AnalysisJob)="analysis-"+j.accountId+"-"+j.id
-    fun enqueue(j:AnalysisJob) {
+    fun enqueue(j:AnalysisJob,afterCurrent:Boolean=false) {
         val request=OneTimeWorkRequestBuilder<AnalysisWorker>()
             .setInputData(workDataOf("account" to j.accountId,"id" to j.id))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(if(j.simulated) NetworkType.NOT_REQUIRED else NetworkType.CONNECTED).build())
             .build()
-        work.enqueueUniqueWork(workName(j),ExistingWorkPolicy.KEEP,request)
+        work.enqueueUniqueWork(workName(j),if(afterCurrent) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request)
     }
     suspend fun start(input:ProductInput,model:String,language:String):Boolean {
         val s=sessions.current() ?: return false
@@ -56,12 +56,12 @@ class Graph(val context: Context) {
     suspend fun confirm(j:AnalysisJob,product:Product) {
         if(j.stage!=JobStage.CLARIFICATION || !product.valid() || product !in j.candidates) return
         val next=j.copy(product=product,candidates=emptyList(),stage=JobStage.QUEUED,message=null)
-        if(store.replace(j,next)) enqueue(next)
+        if(store.replace(j,next)) enqueue(next,true)
     }
     suspend fun resume(j:AnalysisJob) {
         if(j.stage !in setOf(JobStage.PAUSED_AUTH,JobStage.PAUSED_QUOTA,JobStage.PAUSED_NETWORK,JobStage.FAILED)) return
         val next=j.copy(stage=JobStage.QUEUED,message=null)
-        if(store.replace(j,next)) enqueue(next)
+        if(store.replace(j,next)) enqueue(next,true)
     }
     suspend fun cancel(j:AnalysisJob) {
         val current=store.get(j.accountId,j.id) ?: return
@@ -78,6 +78,7 @@ class Graph(val context: Context) {
     }
     suspend fun deleteAll(account:String) {
         store.observe(account).first().forEach { delete(it) }
+        db.knowledge().deleteAccount(account)
     }
     suspend fun signOut(account:String) {
         store.observe(account).first().filterNot { it.terminal }.forEach { cancel(it) }

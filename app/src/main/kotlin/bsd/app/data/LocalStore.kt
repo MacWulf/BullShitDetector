@@ -23,9 +23,12 @@ interface Jobs {
     @Query("DELETE FROM jobs WHERE account=:account") suspend fun deleteAll(account: String)
 }
 @Entity(tableName="knowledge",primaryKeys=["account","claimId"])
-data class KnowledgeRow(val account: String,val claimId: String,val evidence: String,val citationIds: String)
+data class KnowledgeRow(val account: String,val claimId: String,val evidence: String,val citationIds: String,val approvedAt:Long,val approvalRef:String,val ruleVersion:String)
 @Dao interface KnowledgeDao {
     @Query("SELECT * FROM knowledge WHERE account=:account AND claimId=:claimId") suspend fun get(account:String,claimId:String): KnowledgeRow?
+    @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun save(row:KnowledgeRow)
+    @Query("DELETE FROM knowledge WHERE account=:account AND claimId=:claimId") suspend fun revoke(account:String,claimId:String)
+    @Query("DELETE FROM knowledge WHERE account=:account") suspend fun deleteAccount(account:String)
 }
 @Database(entities=[JobRow::class,KnowledgeRow::class],version=1,exportSchema=true)
 abstract class BsdDatabase : RoomDatabase() {
@@ -54,11 +57,25 @@ class LocalKnowledge(private val dao: KnowledgeDao, private val account: String)
     override suspend fun lookup(claim: Claim,at: Long): ResearchResult? {
         val record = dao.get(account,claim.id) ?: return null
         return runCatching {
+            if(record.approvedAt<=0 || record.approvedAt>at || record.approvalRef.isBlank() || record.ruleVersion!=DecisionEngine().ruleVersion) return null
             val r = codec.decodeFromString<Research>(record.evidence)
             val ids = codec.decodeFromString<Set<String>>(record.citationIds)
             if (r.evidence.none { EvidencePolicy.applicable(it,claim,at,ids) }) null
             else ResearchResult(r,ids)
         }.getOrNull()
     }
+}
+// Deliberate approval only; model output never grants its own approval.
+class KnowledgeApproval(private val dao:KnowledgeDao,private val account:String,private val engine:DecisionEngine) {
+    suspend fun approve(claim:Claim,result:ResearchResult,at:Long,approvalRef:String) {
+        require(approvalRef.isNotBlank() && at>0)
+        val finding=engine.evaluate(claim,result.research,at,result.verifiedCitationIds)
+        require(finding.verdict!=null && finding.research.evidence.isNotEmpty() && !finding.conflict)
+        val safe=finding.research.evidence.filter{it.kind!=EvidenceKind.PRICE}
+        require(safe.isNotEmpty())
+        dao.save(KnowledgeRow(account,claim.id,codec.encodeToString(finding.research.copy(evidence=safe)),
+            codec.encodeToString(result.verifiedCitationIds),at,approvalRef,engine.ruleVersion))
+    }
+    suspend fun revoke(claimId:String)=dao.revoke(account,claimId)
 }
 fun database(context: Context) = Room.databaseBuilder(context,BsdDatabase::class.java,"bsd-local-v1.db").build()

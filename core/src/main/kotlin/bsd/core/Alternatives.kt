@@ -35,7 +35,7 @@ class AlternativeFinder(private val prices: PricePort, private val discovery: Al
     }
     private fun unitCost(q: Quote, productId: String, market: PurchaseMarket, runId: String): BigDecimal? {
         if (!q.verified || !q.available || !q.deliveryVerified || q.productId != productId ||
-            q.currency != market.currency || q.checkedInRun != runId || q.observedAt <= 0 ||
+            q.country != market.country || q.currency != market.currency || q.checkedInRun != runId || q.observedAt <= 0 ||
             !InputPolicy.publicHttps(q.url) || q.amount.signum() < 0 || q.shipping.signum() < 0 ||
             q.tax.signum() < 0 || q.useCount.signum() <= 0) return null
         return q.amount.add(q.shipping).add(q.tax).divide(q.useCount, MathContext.DECIMAL128)
