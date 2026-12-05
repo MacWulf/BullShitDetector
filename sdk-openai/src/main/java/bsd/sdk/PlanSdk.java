@@ -31,7 +31,7 @@ public final class PlanSdk {
         public Failed(String code) { super("provider_failed"); this.code=code; }
     }
     private static OpenAIClient client(String oauthToken) {
-        if(oauthToken==null || oauthToken.isBlank()) throw new Failed("auth_required");
+        if(oauthToken==null || oauthToken.trim().isEmpty()) throw new Failed("auth_required");
         // The SDK builder calls this bearer field apiKey; its value is the OAuth access token,
         // never a user API key. Endpoint and no-retry behavior follow official SIWC documentation.
         return OpenAIOkHttpClient.builder().apiKey(oauthToken).baseUrl(BASE)
@@ -65,7 +65,7 @@ public final class PlanSdk {
             var user=EasyInputMessage.builder().role(EasyInputMessage.Role.USER)
                 .content(EasyInputMessage.Content.ofResponseInputMessageContentList(content)).build();
             var builder=ResponseCreateParams.builder().model(model).instructions(instructions)
-                .inputOfResponse(List.of(ResponseInputItem.ofEasyInputMessage(user)))
+                .inputOfResponse(java.util.Collections.singletonList(ResponseInputItem.ofEasyInputMessage(user)))
                 .store(false).maxOutputTokens(12000L);
             if(web) builder.addTool(WebSearchTool.builder().type(WebSearchTool.Type.WEB_SEARCH).build()).maxToolCalls(8L);
             Response finalResponse=null;

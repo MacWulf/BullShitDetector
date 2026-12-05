@@ -28,10 +28,12 @@ class Graph(val context: Context) {
     private val db=database(context)
     val store=RoomJobStore(db)
     val photos=PhotoStore(context)
-    private val providers=BuildProviders()
+    private val providers=BuildProviders(context,photos)
     val sessions: SessionPort=providers.sessions
     private val research: ResearchPort=providers.research
-    fun signInDemo()=providers.signInDemo()
+    val canSignIn get()=providers.canSignIn
+    suspend fun beginSignIn()=providers.beginSignIn()
+    suspend fun completeSignIn(intent:android.content.Intent?)=providers.completeSignIn(intent)
     private val work=WorkManager.getInstance(context)
     val settings=context.getSharedPreferences("bsd-settings",Context.MODE_PRIVATE)
     fun analyzer(account:String)=Analyze(store,sessions,research,LocalKnowledge(db.knowledge(),account),DecisionEngine(),System::currentTimeMillis)

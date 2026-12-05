@@ -56,6 +56,13 @@ class MainActivity:ComponentActivity() {
     var removeId by remember { mutableStateOf<String?>(null) }
     val active=jobs.firstOrNull { !it.terminal }
     val detail=jobs.firstOrNull { it.id==selected }
+    val authLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        scope.launch {
+            try { graph.completeSignIn(result.data); session=graph.sessions.current()
+                if(session==null) notice=c.t("Plan access not granted.","Az előfizetéshez tartozó hozzáférés nincs engedélyezve.")
+            } catch(_:Exception){notice=c.t("Sign-in failed.","A bejelentkezés sikertelen.")}
+        }
+    }
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val id=captureId; captureId=null
         if(id!=null && success && graph.photos.valid(id)) {
@@ -109,9 +116,13 @@ class MainActivity:ComponentActivity() {
                     if(session==null) {
                         Text(c.t("Official ChatGPT access is not connected.","A hivatalos ChatGPT-hozzáférés nincs bekötve."))
                         Button(onClick={
-                            graph.signInDemo()
-                            scope.launch { session=graph.sessions.current() }
-                        },enabled=BuildConfig.DEMO) { Text(c.t("Sign in","Bejelentkezés")) }
+                            scope.launch {
+                                try {
+                                    val intent=graph.beginSignIn()
+                                    if(intent!=null) authLauncher.launch(intent) else session=graph.sessions.current()
+                                } catch(_:Exception){notice=c.t("Sign-in unavailable.","A bejelentkezés nem elérhető.")}
+                            }
+                        },enabled=graph.canSignIn) { Text(c.t("Sign in","Bejelentkezés")) }
                     }
                     if(active!=null) { JobCard(active,c){selected=active.id}; Text(c.t("One active analysis at a time.","Egyszerre egy vizsgálat futhat.")) }
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -158,8 +169,8 @@ class MainActivity:ComponentActivity() {
                         FilterChip(model==available || (model.isBlank() && session?.allowedModels?.size==1),
                             {model=available;graph.settings.edit().putString("model",model).apply()},label={Text(available)})
                     }
-                    Text(c.t("Data is kept on this device. Demo does not send data externally.",
-                        "Az adatok ezen az eszközön maradnak. A demo nem továbbít adatot."))
+                    Text(c.t("Reports stay on this device. Live analysis sends product inputs and photos to OpenAI.",
+                        "A jelentések helyben maradnak. Az éles elemzés a termékadatokat és fotókat az OpenAI-nak továbbítja."))
                     if(account!=null) OutlinedButton(onClick={scope.launch {graph.signOut(account);session=null;selected=null}}){
                         Text(c.t("Sign out","Kijelentkezés"))
                     }

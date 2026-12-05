@@ -46,9 +46,11 @@ class DemoResearch : ResearchPort {
     }
 }
 
-internal class BuildProviders {
+internal class BuildProviders(context:android.content.Context,photos:bsd.app.data.PhotoStore) {
     private val demo=DemoSession()
     val sessions: SessionPort=demo
     val research: ResearchPort=DemoResearch()
-    fun signInDemo()=demo.signIn()
+    val canSignIn=true
+    suspend fun beginSignIn():android.content.Intent? {demo.signIn();return null}
+    suspend fun completeSignIn(intent:android.content.Intent?) {}
 }

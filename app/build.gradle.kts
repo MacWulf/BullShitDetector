@@ -5,6 +5,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+val liveEnabled=providers.gradleProperty("bsdOpenAiLiveEnabled").orNull=="true"
+val oidcClient=providers.gradleProperty("bsdOpenAiClientId").orNull.orEmpty()
+val redirectHost=providers.gradleProperty("bsdOpenAiRedirectHost").orNull ?: "invalid.example"
+val redirectPath=providers.gradleProperty("bsdOpenAiRedirectPath").orNull ?: "/bsd-callback"
+require(oidcClient.matches(Regex("[A-Za-z0-9._-]*")))
+require(redirectHost.matches(Regex("[a-z0-9.-]+")) && redirectPath.matches(Regex("/[A-Za-z0-9/_-]+")))
+if(liveEnabled) require(oidcClient.isNotBlank() && redirectHost!="invalid.example")
 android {
     namespace = "bsd.app"
     compileSdk = 35
@@ -18,7 +25,16 @@ android {
     }
     buildTypes {
         debug { applicationIdSuffix = ".demo"; versionNameSuffix = "-demo"; buildConfigField("boolean", "DEMO", "true") }
-        release { isMinifyEnabled = false; buildConfigField("boolean", "DEMO", "false") }
+        release {
+            isMinifyEnabled = false
+            buildConfigField("boolean", "DEMO", "false")
+            buildConfigField("boolean", "LIVE_ENABLED", liveEnabled.toString())
+            buildConfigField("String", "OPENAI_CLIENT_ID", "\"$oidcClient\"")
+            buildConfigField("String", "OPENAI_REDIRECT_URI", "\"https://$redirectHost$redirectPath\"")
+            manifestPlaceholders["appAuthRedirectScheme"]="bsd-disabled"
+            manifestPlaceholders["bsdRedirectHost"]=redirectHost
+            manifestPlaceholders["bsdRedirectPath"]=redirectPath
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -27,6 +43,9 @@ android {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
     implementation(project(":core"))
+    "releaseImplementation"(project(":provider-openai"))
+    "releaseImplementation"("net.openid:appauth:0.11.1")
+    "releaseImplementation"("com.nimbusds:oauth2-oidc-sdk:11.38.2")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
