@@ -28,8 +28,10 @@ class Graph(val context: Context) {
     private val db=database(context)
     val store=RoomJobStore(db)
     val photos=PhotoStore(context)
-    val sessions: SessionPort=if(BuildConfig.DEMO) DemoSession() else LockedSession
-    private val research: ResearchPort=if(BuildConfig.DEMO) DemoResearch() else LockedResearch
+    private val providers=BuildProviders()
+    val sessions: SessionPort=providers.sessions
+    private val research: ResearchPort=providers.research
+    fun signInDemo()=providers.signInDemo()
     private val work=WorkManager.getInstance(context)
     val settings=context.getSharedPreferences("bsd-settings",Context.MODE_PRIVATE)
     fun analyzer(account:String)=Analyze(store,sessions,research,LocalKnowledge(db.knowledge(),account),DecisionEngine(),System::currentTimeMillis)

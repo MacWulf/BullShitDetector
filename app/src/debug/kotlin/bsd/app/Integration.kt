@@ -38,10 +38,17 @@ class DemoResearch : ResearchPort {
             Pillar.UNSUPPORTED_CLAIM -> Direction.SUPPORT
         }
         val e=Evidence(claim.id,claim.productId,source,d,EvidenceKind.PRODUCT_SPEC,true,true,true,true,
-            claim.conditions,"Simulated only",metric=if(d==Direction.MISLEAD) "15g/150g = 10g/100g" else null)
+            claim.conditions,"Simulated only",metric=if(d==Direction.MISLEAD) "15g/150g = 10g/100g" else null, comparison=if(d==Direction.MISLEAD) ComparisonFacts("15","150","10","100","g","g",true) else null)
         val absence=d==Direction.NEUTRAL
         return ResearchResult(Research(if(absence) emptyList() else listOf(e),listOf(source),
             if(absence) Closure.DOCUMENTED_ABSENCE else Closure.SUFFICIENT,
             "Fixture research, not a live result","No real world validity"),setOf(citation))
     }
+}
+
+internal class BuildProviders {
+    private val demo=DemoSession()
+    val sessions: SessionPort=demo
+    val research: ResearchPort=DemoResearch()
+    fun signInDemo()=demo.signIn()
 }

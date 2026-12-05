@@ -24,6 +24,7 @@ object EvidencePolicy {
     fun sourceValid(s: Source) = InputPolicy.publicHttps(s.url) && s.title.isNotBlank() &&
         s.excerpt.isNotBlank() && s.citationId.isNotBlank() && s.retrievedAt > 0
     fun applicable(e: Evidence, c: Claim, now: Long, citations: Set<String>): Boolean {
+        if (e.direction == Direction.MISLEAD && (e.comparison?.let(Quantities::misleadingConcentration) != true)) return false
         if (e.revoked || e.version <= 0 || e.claimId != c.id || e.productId != c.productId ||
             e.conditions != c.conditions || !e.relevant || !e.applicable || !e.qualityAdequate ||
             !e.independent || e.source.kind !in setOf(SourceKind.REGULATOR, SourceKind.STANDARD,
@@ -52,10 +53,10 @@ class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-1") {
         val (verdict, reason) = when {
             !validResearch || research.closure == Closure.OPEN || research.closure == Closure.LIMIT -> null to "research_not_closed"
             conflict -> Verdict.UNVERIFIABLE to "conflicting_evidence"
-            research.closure == Closure.CONFLICT -> Verdict.UNVERIFIABLE to "unresolved_conflict"
-            research.closure == Closure.INACCESSIBLE -> Verdict.UNVERIFIABLE to "source_inaccessible"
+            research.closure == Closure.CONFLICT && examined.isNotEmpty() && accepted.isNotEmpty() -> Verdict.UNVERIFIABLE to "unresolved_conflict"
+            research.closure == Closure.INACCESSIBLE && examined.isNotEmpty() -> Verdict.UNVERIFIABLE to "source_inaccessible"
             research.closure == Closure.SUFFICIENT && Direction.REFUTE in directions -> Verdict.CONTRADICTED to "validated_refutation"
-            research.closure == Closure.SUFFICIENT && Direction.MISLEAD in directions && claim.pillar == Pillar.MISLEADING_TRUTH ->
+            research.closure == Closure.SUFFICIENT && Direction.MISLEAD in directions && claim.pillar == Pillar.MISLEADING_TRUTH && accepted.any { it.direction == Direction.MISLEAD && (it.comparison?.let(Quantities::misleadingConcentration) ?: false) } ->
                 Verdict.MISLEADING to "validated_misleading_comparison"
             research.closure == Closure.SUFFICIENT && Direction.SUPPORT in directions -> Verdict.SUBSTANTIATED to "validated_support"
             research.closure == Closure.DOCUMENTED_ABSENCE && examined.isNotEmpty() && accepted.isEmpty() ->
@@ -75,6 +76,14 @@ object Quantities {
         units[unit.lowercase()]?.let { it.first to value.multiply(it.second, mc) }
     fun ratio(amount: BigDecimal, basis: BigDecimal): BigDecimal? =
         if (amount.signum() < 0 || basis.signum() <= 0) null else amount.divide(basis, mc)
+    fun misleadingConcentration(f: ComparisonFacts): Boolean = runCatching {
+        val a = normalize(BigDecimal(f.productAmount),f.amountUnit) ?: return false
+        val b = normalize(BigDecimal(f.productBasis),f.basisUnit) ?: return false
+        val ra = normalize(BigDecimal(f.referenceAmount),f.amountUnit) ?: return false
+        val rb = normalize(BigDecimal(f.referenceBasis),f.basisUnit) ?: return false
+        if (!f.claimedGreaterConcentration || a.second <= ra.second || b.second.signum() <= 0 || rb.second.signum() <= 0 || ra.second.signum() < 0) return false
+        a.second.multiply(rb.second) <= ra.second.multiply(b.second)
+    }.getOrDefault(false)
     fun relativeChange(value: BigDecimal, reference: BigDecimal): BigDecimal? =
         if (reference.signum() <= 0 || value.signum() < 0) null else
             value.subtract(reference).divide(reference, mc).multiply(BigDecimal("100"), mc)

@@ -109,7 +109,7 @@ class MainActivity:ComponentActivity() {
                     if(session==null) {
                         Text(c.t("Official ChatGPT access is not connected.","A hivatalos ChatGPT-hozzáférés nincs bekötve."))
                         Button(onClick={
-                            (graph.sessions as? DemoSession)?.signIn()
+                            graph.signInDemo()
                             scope.launch { session=graph.sessions.current() }
                         },enabled=BuildConfig.DEMO) { Text(c.t("Sign in","Bejelentkezés")) }
                     }

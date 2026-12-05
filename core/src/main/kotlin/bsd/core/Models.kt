@@ -9,7 +9,7 @@ import java.util.Locale
 @Serializable data class ProductInput(val kind: InputKind, val value: String)
 @Serializable data class Product(val brand: String, val name: String, val variant: String,
     val gtin: String? = null, val provenance: List<String> = emptyList()) {
-    val id: String get() = stableId(brand, name, variant, gtin.orEmpty())
+    val id: String get() = stableId(brand, name, variant)
     fun valid() = name.isNotBlank() && brand.isNotBlank() && variant.isNotBlank() && provenance.isNotEmpty() &&
         (gtin == null || gtin.matches(Regex("[0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14}")))
 }
@@ -38,7 +38,7 @@ internal fun stableId(vararg values: String): String {
     val direction: Direction, val kind: EvidenceKind, val independent: Boolean,
     val relevant: Boolean, val applicable: Boolean, val qualityAdequate: Boolean,
     val conditions: String, val uncertainty: String, val reviewBy: Long? = null,
-    val version: Int = 1, val revoked: Boolean = false, val metric: String? = null) {
+    val version: Int = 1, val revoked: Boolean = false, val metric: String? = null, val comparison: ComparisonFacts? = null) {
     val id: String get() = stableId(claimId, productId, source.url, source.excerpt, direction.name, version.toString())
 }
 @Serializable enum class Closure { OPEN, SUFFICIENT, DOCUMENTED_ABSENCE, INACCESSIBLE, CONFLICT, LIMIT }
@@ -61,3 +61,6 @@ internal fun stableId(vararg values: String): String {
     val flagged: Boolean get() = findings.any { it.flagged }
     val terminal: Boolean get() = stage in setOf(JobStage.COMPLETE, JobStage.CANCELLED)
 }
+
+@Serializable data class ComparisonFacts(val productAmount: String,val productBasis: String,val referenceAmount: String,
+    val referenceBasis: String,val amountUnit: String,val basisUnit: String,val claimedGreaterConcentration: Boolean)
