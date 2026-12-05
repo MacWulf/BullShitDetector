@@ -21,12 +21,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install required packages using runner Android SDK
+        shell: bash
+        run: |
+          SDK_MANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path "*/bin/sdkmanager" | sort -V | tail -n 1)"
+          fi
+          test -x "$SDK_MANAGER"
+          "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle :core:test :provider-openai:compileKotlin :app:lintDebug :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --no-daemon
+      - name: Core unit tests
+        run: gradle :core:test --no-daemon
+      - name: Compile provider and SDK
+        if: ${{ !cancelled() }}
+        run: gradle :provider-openai:compileKotlin :sdk-openai:compileJava --no-daemon
+      - name: Android build and lint
+        if: ${{ !cancelled() }}
+        run: gradle :app:lintDebug :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: demo-debug-apk
