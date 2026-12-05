@@ -1,0 +1,81 @@
+package bsd.core
+
+import java.net.URI
+import java.math.BigDecimal
+import java.math.MathContext
+
+object InputPolicy {
+    // Syntax only: never a network fetch authorization. A live adapter must enforce DNS/redirect policy.
+    fun publicHttps(raw: String): Boolean = runCatching {
+        val u = URI(raw)
+        val h = u.host?.lowercase() ?: return false
+        u.scheme == "https" && u.userInfo == null && (u.port == -1 || u.port == 443) &&
+            h.contains('.') && !h.endsWith(".local") && !h.endsWith(".localhost") &&
+            !h.endsWith(".internal") && !h.matches(Regex("[0-9.]+")) &&
+            !h.contains(':') && raw.length <= 2048
+    }.getOrDefault(false)
+    fun valid(input: ProductInput) = when(input.kind) {
+        InputKind.NAME -> input.value.isNotBlank() && input.value.length <= 500
+        InputKind.LINK -> publicHttps(input.value)
+        InputKind.PHOTO -> input.value.isNotBlank() && input.value.length <= 512
+    }
+}
+object EvidencePolicy {
+    fun sourceValid(s: Source) = InputPolicy.publicHttps(s.url) && s.title.isNotBlank() &&
+        s.excerpt.isNotBlank() && s.citationId.isNotBlank() && s.retrievedAt > 0
+    fun applicable(e: Evidence, c: Claim, now: Long, citations: Set<String>): Boolean {
+        if (e.revoked || e.version <= 0 || e.claimId != c.id || e.productId != c.productId ||
+            e.conditions != c.conditions || !e.relevant || !e.applicable || !e.qualityAdequate ||
+            !e.independent || e.source.kind !in setOf(SourceKind.REGULATOR, SourceKind.STANDARD,
+                SourceKind.INDEPENDENT_STUDY, SourceKind.INDEPENDENT_TEST) ||
+            e.uncertainty.isBlank() || !sourceValid(e.source) || e.source.retrievedAt > now ||
+            e.source.citationId !in citations) return false
+        return when(e.kind) {
+            EvidenceKind.PRINCIPLE -> true
+            EvidenceKind.SCIENCE -> e.reviewBy != null && e.reviewBy >= now
+            EvidenceKind.PRODUCT_SPEC -> e.reviewBy == null || e.reviewBy >= now
+            EvidenceKind.PRICE -> false
+        }
+    }
+}
+class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-1") {
+    // Research semantics provided by authorized adapter, not raw model JSON. Draft policy, no release approval.
+    fun evaluate(claim: Claim, research: Research, now: Long, verifiedCitationIds: Set<String>): Finding {
+        require(claim.valid())
+        val examined = research.examined.filter { EvidencePolicy.sourceValid(it) &&
+            it.citationId in verifiedCitationIds && it.retrievedAt <= now }.distinctBy { it.citationId }
+        val accepted = research.evidence.filter { EvidencePolicy.applicable(it, claim, now, verifiedCitationIds) }
+            .distinctBy { it.id }.sortedBy { it.id }
+        val directions = accepted.map { it.direction }.toSet()
+        val conflict = Direction.SUPPORT in directions && (Direction.REFUTE in directions || Direction.MISLEAD in directions)
+        val validResearch = research.rationale.isNotBlank() && research.uncertainty.isNotBlank()
+        val (verdict, reason) = when {
+            !validResearch || research.closure == Closure.OPEN || research.closure == Closure.LIMIT -> null to "research_not_closed"
+            conflict -> Verdict.UNVERIFIABLE to "conflicting_evidence"
+            research.closure == Closure.CONFLICT -> Verdict.UNVERIFIABLE to "unresolved_conflict"
+            research.closure == Closure.INACCESSIBLE -> Verdict.UNVERIFIABLE to "source_inaccessible"
+            research.closure == Closure.SUFFICIENT && Direction.REFUTE in directions -> Verdict.CONTRADICTED to "validated_refutation"
+            research.closure == Closure.SUFFICIENT && Direction.MISLEAD in directions && claim.pillar == Pillar.MISLEADING_TRUTH ->
+                Verdict.MISLEADING to "validated_misleading_comparison"
+            research.closure == Closure.SUFFICIENT && Direction.SUPPORT in directions -> Verdict.SUBSTANTIATED to "validated_support"
+            research.closure == Closure.DOCUMENTED_ABSENCE && examined.isNotEmpty() && accepted.isEmpty() ->
+                Verdict.UNSUBSTANTIATED to "documented_search_no_support"
+            else -> null to "insufficient_validated_evidence"
+        }
+        return Finding(claim, verdict, research.copy(evidence=accepted, examined=examined), ruleVersion, now,
+            conflict || research.closure == Closure.CONFLICT, reason)
+    }
+}
+object Quantities {
+    private val mc = MathContext.DECIMAL128
+    private val units = mapOf("mg" to ("mass" to BigDecimal("0.001")), "g" to ("mass" to BigDecimal.ONE),
+        "kg" to ("mass" to BigDecimal("1000")), "ml" to ("volume" to BigDecimal("0.001")),
+        "l" to ("volume" to BigDecimal.ONE), "count" to ("count" to BigDecimal.ONE))
+    fun normalize(value: BigDecimal, unit: String): Pair<String, BigDecimal>? =
+        units[unit.lowercase()]?.let { it.first to value.multiply(it.second, mc) }
+    fun ratio(amount: BigDecimal, basis: BigDecimal): BigDecimal? =
+        if (amount.signum() < 0 || basis.signum() <= 0) null else amount.divide(basis, mc)
+    fun relativeChange(value: BigDecimal, reference: BigDecimal): BigDecimal? =
+        if (reference.signum() <= 0 || value.signum() < 0) null else
+            value.subtract(reference).divide(reference, mc).multiply(BigDecimal("100"), mc)
+}

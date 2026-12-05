@@ -1,0 +1,66 @@
+package bsd.core
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+class Analyze(private val store: JobStore, private val sessions: SessionPort,
+    private val research: ResearchPort, private val knowledge: KnowledgePort,
+    private val engine: DecisionEngine, private val clock: () -> Long) {
+    suspend fun execute(account: String, id: String) {
+        var job = store.get(account, id) ?: return
+        if (job.terminal || job.stage == JobStage.CLARIFICATION) return
+        suspend fun save(next: AnalysisJob) {
+            currentCoroutineContext().ensureActive()
+            if (!store.replace(job, next)) throw CancellationException("job_changed")
+            job = next
+        }
+        try {
+            val session = sessions.current()
+            if (session == null || session.accountId != account || !session.planGranted || job.model !in session.allowedModels)
+                throw ProviderFailure(FailureKind.AUTH, "session_or_model_unavailable")
+            if (!InputPolicy.valid(job.input)) throw ProviderFailure(FailureKind.INVALID_RESPONSE, "invalid_input")
+            val product = job.product ?: run {
+                save(job.copy(stage=JobStage.IDENTIFYING, message=null))
+                val result = research.identify(job.input, job.model, job.id)
+                val candidates = result.candidates.filter { it.valid() }.distinctBy { it.id }
+                if (!result.definitive || candidates.size != 1) {
+                    save(job.copy(stage=JobStage.CLARIFICATION, candidates=candidates, message="confirm_product"))
+                    return
+                }
+                candidates.single().also { save(job.copy(product=it, candidates=emptyList())) }
+            }
+            save(job.copy(stage=JobStage.RESEARCHING, message=null))
+            if (job.claims.isEmpty()) {
+                val claims = research.claims(product, job.input, job.model, job.id)
+                if (claims.any { !it.valid() || it.productId != product.id })
+                    throw ProviderFailure(FailureKind.INVALID_RESPONSE, "invalid_claim")
+                save(job.copy(claims=claims.distinctBy { it.id }.sortedBy { it.id }))
+            }
+            for (claim in job.claims) {
+                currentCoroutineContext().ensureActive()
+                if (job.findings.any { it.claim.id == claim.id && it.verdict != null }) continue
+                val now = clock()
+                val cached = knowledge.lookup(claim, now)
+                val cachedFinding = cached?.let { engine.evaluate(claim, it.research, now, it.verifiedCitationIds) }
+                val finding = if (cachedFinding?.verdict != null) cachedFinding else {
+                    val result = research.research(claim, job.model, job.id)
+                    engine.evaluate(claim, result.research, clock(), result.verifiedCitationIds)
+                }
+                save(job.copy(findings=job.findings.filterNot { it.claim.id == claim.id } + finding))
+            }
+            save(job.copy(stage=JobStage.COMPLETE, message=if (job.findings.any { it.verdict == null }) "partial" else null))
+        } catch (e: CancellationException) { throw e }
+        catch (e: ProviderFailure) {
+            val state = when(e.kind) {
+                FailureKind.AUTH, FailureKind.UNAVAILABLE -> JobStage.PAUSED_AUTH
+                FailureKind.QUOTA -> JobStage.PAUSED_QUOTA
+                FailureKind.NETWORK -> JobStage.PAUSED_NETWORK
+                FailureKind.INVALID_RESPONSE -> JobStage.FAILED
+            }
+            save(job.copy(stage=state, message=e.message))
+        } catch (_: Exception) {
+            save(job.copy(stage=JobStage.FAILED, message="unexpected_error"))
+        }
+    }
+}
