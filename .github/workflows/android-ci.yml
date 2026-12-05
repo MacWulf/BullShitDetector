@@ -17,6 +17,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      demo-artifact: ${{ steps.demo-upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,24 +28,35 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK 35 components
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+        shell: bash
+        run: |
+          SDK_MANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path "*/bin/sdkmanager" | sort -V | tail -n 1)"
+          fi
+          test -x "$SDK_MANAGER"
+          "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Core tests and debug build
-        run: gradle :core:test :app:lintDebug :app:assembleDebug :app:testDebugUnitTest --no-daemon
+      - name: Build signed debug demo
+        run: gradle :app:assembleDebug --no-daemon
       - name: Upload signed debug demo APK
+        id: demo-upload
         uses: actions/upload-artifact@v4
         with:
           name: demo-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: Core tests and debug lint
+        if: ${{ !cancelled() }}
+        run: gradle :core:test :app:lintDebug :app:testDebugUnitTest --no-daemon
       - name: Test release variant compilation separately
         if: ${{ !cancelled() }}
         run: gradle :provider-openai:compileKotlin :sdk-openai:compileJava :app:assembleRelease --no-daemon
   demo-smoke:
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.build.outputs.demo-artifact != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -61,8 +74,14 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           test -r /dev/kvm && test -w /dev/kvm
-          sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
-          echo no | avdmanager create avd --name bsd_ci_api35 --package 'system-images;android-35;google_apis;x86_64' --force
+          SDK_MANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path "*/bin/sdkmanager" | sort -V | tail -n 1)"
+          fi
+          test -x "$SDK_MANAGER"
+          "$SDK_MANAGER" "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo no | "$(dirname "$SDK_MANAGER")/avdmanager" create avd --name bsd_ci_api35 --package 'system-images;android-35;google_apis;x86_64' --force
           mkdir -p smoke-evidence
           "$ANDROID_HOME/emulator/emulator" @bsd_ci_api35 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect > smoke-evidence/emulator.log 2>&1 &
           emu_pid=$!
