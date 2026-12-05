@@ -1,0 +1,93 @@
+package bsd.app
+
+import android.app.Application
+import android.content.Context
+import androidx.work.*
+import bsd.app.data.*
+import bsd.core.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import java.util.UUID
+
+class BsdApplication : Application() {
+    lateinit var graph: Graph
+        private set
+    override fun onCreate() {
+        super.onCreate()
+        graph=Graph(this)
+        graph.scope.launch {
+            val account=graph.sessions.current()?.accountId ?: return@launch
+            graph.store.observe(account).first().filter {
+                it.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING,JobStage.PAUSED_NETWORK)
+            }.forEach { graph.enqueue(it) }
+        }
+    }
+}
+class Graph(val context: Context) {
+    val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+    private val db=database(context)
+    val store=RoomJobStore(db)
+    val photos=PhotoStore(context)
+    val sessions: SessionPort=if(BuildConfig.DEMO) DemoSession() else LockedSession
+    private val research: ResearchPort=if(BuildConfig.DEMO) DemoResearch() else LockedResearch
+    private val work=WorkManager.getInstance(context)
+    val settings=context.getSharedPreferences("bsd-settings",Context.MODE_PRIVATE)
+    fun analyzer(account:String)=Analyze(store,sessions,research,LocalKnowledge(db.knowledge(),account),DecisionEngine(),System::currentTimeMillis)
+    private fun workName(j:AnalysisJob)="analysis-"+j.accountId+"-"+j.id
+    fun enqueue(j:AnalysisJob) {
+        val request=OneTimeWorkRequestBuilder<AnalysisWorker>()
+            .setInputData(workDataOf("account" to j.accountId,"id" to j.id))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(if(j.simulated) NetworkType.NOT_REQUIRED else NetworkType.CONNECTED).build())
+            .build()
+        work.enqueueUniqueWork(workName(j),ExistingWorkPolicy.KEEP,request)
+    }
+    suspend fun start(input:ProductInput,model:String,language:String):Boolean {
+        val s=sessions.current() ?: return false
+        if(!s.planGranted || model !in s.allowedModels || !InputPolicy.valid(input)) return false
+        if(input.kind==InputKind.PHOTO && !photos.valid(input.value)) return false
+        val j=AnalysisJob(UUID.randomUUID().toString(),s.accountId,input,model,language,System.currentTimeMillis(),simulated=BuildConfig.DEMO)
+        if(!store.createIfIdle(j)) return false
+        enqueue(j); return true
+    }
+    suspend fun confirm(j:AnalysisJob,product:Product) {
+        if(j.stage!=JobStage.CLARIFICATION || !product.valid() || product !in j.candidates) return
+        val next=j.copy(product=product,candidates=emptyList(),stage=JobStage.QUEUED,message=null)
+        if(store.replace(j,next)) enqueue(next)
+    }
+    suspend fun resume(j:AnalysisJob) {
+        if(j.stage !in setOf(JobStage.PAUSED_AUTH,JobStage.PAUSED_QUOTA,JobStage.PAUSED_NETWORK,JobStage.FAILED)) return
+        val next=j.copy(stage=JobStage.QUEUED,message=null)
+        if(store.replace(j,next)) enqueue(next)
+    }
+    suspend fun cancel(j:AnalysisJob) {
+        val current=store.get(j.accountId,j.id) ?: return
+        if(!current.terminal) {
+            if(!store.replace(current,current.copy(stage=JobStage.CANCELLED))) return
+            work.cancelUniqueWork(workName(current))
+            if(current.input.kind==InputKind.PHOTO) photos.delete(current.input.value)
+        }
+    }
+    suspend fun delete(j:AnalysisJob) {
+        cancel(j); work.cancelUniqueWork(workName(j))
+        store.delete(j.accountId,j.id)
+        if(j.input.kind==InputKind.PHOTO) photos.delete(j.input.value)
+    }
+    suspend fun deleteAll(account:String) {
+        store.observe(account).first().forEach { delete(it) }
+    }
+    suspend fun signOut(account:String) {
+        store.observe(account).first().filterNot { it.terminal }.forEach { cancel(it) }
+        sessions.signOut()
+    }
+}
+class AnalysisWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
+    override suspend fun doWork():Result {
+        val account=inputData.getString("account") ?: return Result.failure()
+        val id=inputData.getString("id") ?: return Result.failure()
+        val graph=(applicationContext as BsdApplication).graph
+        graph.analyzer(account).execute(account,id)
+        val job=graph.store.get(account,id) ?: return Result.success()
+        if(job.input.kind==InputKind.PHOTO && (job.terminal || job.claims.isNotEmpty())) graph.photos.delete(job.input.value)
+        return if(job.stage==JobStage.PAUSED_NETWORK && runAttemptCount<3) Result.retry() else Result.success()
+    }
+}

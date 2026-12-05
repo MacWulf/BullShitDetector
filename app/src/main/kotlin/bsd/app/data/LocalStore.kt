@@ -1,0 +1,64 @@
+package bsd.app.data
+
+import android.content.Context
+import androidx.room.*
+import bsd.core.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Entity(tableName="jobs", primaryKeys=["account","id"])
+data class JobRow(val account: String, val id: String, val stage: String, val created: Long, val payload: String)
+
+@Dao
+interface Jobs {
+    @Query("SELECT * FROM jobs WHERE account = :account ORDER BY created DESC, id") fun watch(account: String): Flow<List<JobRow>>
+    @Query("SELECT * FROM jobs WHERE account = :account AND id = :id") suspend fun get(account: String, id: String): JobRow?
+    @Query("SELECT COUNT(*) FROM jobs WHERE account = :account AND stage NOT IN ('COMPLETE','CANCELLED')") suspend fun active(account: String): Int
+    @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insert(row: JobRow)
+    @Query("UPDATE jobs SET stage=:stage,payload=:newPayload WHERE account=:account AND id=:id AND payload=:oldPayload")
+    suspend fun cas(account: String,id: String,stage: String,oldPayload: String,newPayload: String): Int
+    @Query("DELETE FROM jobs WHERE account=:account AND id=:id") suspend fun delete(account: String,id: String)
+    @Query("DELETE FROM jobs WHERE account=:account") suspend fun deleteAll(account: String)
+}
+@Entity(tableName="knowledge",primaryKeys=["account","claimId"])
+data class KnowledgeRow(val account: String,val claimId: String,val evidence: String,val citationIds: String)
+@Dao interface KnowledgeDao {
+    @Query("SELECT * FROM knowledge WHERE account=:account AND claimId=:claimId") suspend fun get(account:String,claimId:String): KnowledgeRow?
+}
+@Database(entities=[JobRow::class,KnowledgeRow::class],version=1,exportSchema=true)
+abstract class BsdDatabase : RoomDatabase() {
+    abstract fun jobs(): Jobs
+    abstract fun knowledge(): KnowledgeDao
+}
+private val codec = Json { encodeDefaults = true; ignoreUnknownKeys = false }
+class RoomJobStore(private val db: BsdDatabase) : JobStore {
+    private val dao = db.jobs()
+    private fun row(j: AnalysisJob) = JobRow(j.accountId,j.id,j.stage.name,j.createdAt,codec.encodeToString(j))
+    private fun decode(r: JobRow): AnalysisJob = codec.decodeFromString(r.payload)
+    override fun observe(account: String) = dao.watch(account).map { rows -> rows.map(::decode) }
+    override suspend fun get(account: String,id: String) = dao.get(account,id)?.let(::decode)
+    override suspend fun createIfIdle(job: AnalysisJob): Boolean = db.withTransaction {
+        if (dao.active(job.accountId) != 0) false else { dao.insert(row(job)); true }
+    }
+    override suspend fun replace(expected: AnalysisJob,next: AnalysisJob): Boolean {
+        require(expected.id == next.id && expected.accountId == next.accountId)
+        if (expected.terminal && expected != next) return false
+        return dao.cas(expected.accountId,expected.id,next.stage.name,row(expected).payload,row(next).payload)==1
+    }
+    override suspend fun delete(account: String,id: String) = dao.delete(account,id)
+    override suspend fun deleteAll(account: String) = dao.deleteAll(account)
+}
+class LocalKnowledge(private val dao: KnowledgeDao, private val account: String): KnowledgePort {
+    override suspend fun lookup(claim: Claim,at: Long): ResearchResult? {
+        val record = dao.get(account,claim.id) ?: return null
+        return runCatching {
+            val r = codec.decodeFromString<Research>(record.evidence)
+            val ids = codec.decodeFromString<Set<String>>(record.citationIds)
+            if (r.evidence.none { EvidencePolicy.applicable(it,claim,at,ids) }) null
+            else ResearchResult(r,ids)
+        }.getOrNull()
+    }
+}
+fun database(context: Context) = Room.databaseBuilder(context,BsdDatabase::class.java,"bsd-local-v1.db").build()

@@ -1,0 +1,3 @@
+# BSD-46 UI implementation notes
+Approved source: https://github.com/MacWulf/BullShitDetector/blob/a436bb83e8fdb9cb88a4a152217ecb2cbb62eb2f/docs/design/BullShitDetector-UI-UX-v1.html
+Current native UI takes approved light color tokens (#145c50, #f4f4ed, #fffefa, #172b2b, #dcebe1), rounded surfaces, scan/history/settings navigation, progressive claim cards and explicit uncertainty. Single active product supersedes original multi-job prototype. This is a functional subset, not pixel parity with all 38 screens; no visual acceptance executed. Phase 2 locked. Demo visibly synthetic; no production sign-in or report localization claims.
