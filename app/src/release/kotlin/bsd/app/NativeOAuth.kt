@@ -79,7 +79,7 @@ internal class NativeOAuth(private val context:Context):OAuthCredentialPort {
         val validator=IDTokenValidator(Issuer(issuer),ClientID(client),JWSAlgorithm.RS256,
             java.net.URI(c.discoveryDoc!!.jwksUri.toString()).toURL())
         val claims=validator.validate(SignedJWT.parse(raw),nonce?.let(::Nonce))
-        claims.subject.also{require(it.isNotBlank())}
+        claims.subject?.value?.takeIf { it.isNotBlank() } ?: error("missing_identity_subject")
     }
     override suspend fun fresh():PlanCredentials?=mutex.withLock {
         try {
