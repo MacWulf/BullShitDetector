@@ -9,39 +9,70 @@ on:
       - 'sdk-openai/**'
       - '**.gradle.kts'
       - 'gradle.properties'
+      - 'scripts/android_demo_smoke.py'
       - '.github/workflows/android-ci.yml'
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install required packages using runner Android SDK
-        shell: bash
-        run: |
-          SDK_MANAGER="$(command -v sdkmanager || true)"
-          if [ -z "$SDK_MANAGER" ]; then
-            SDK_MANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path "*/bin/sdkmanager" | sort -V | tail -n 1)"
-          fi
-          test -x "$SDK_MANAGER"
-          "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0"
+      - name: Install Android SDK 35 components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Core unit tests
-        run: gradle :core:test --no-daemon
-      - name: Compile provider and SDK
-        if: ${{ !cancelled() }}
-        run: gradle :provider-openai:compileKotlin :sdk-openai:compileJava --no-daemon
-      - name: Android build and lint
-        if: ${{ !cancelled() }}
-        run: gradle :app:lintDebug :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --no-daemon
-      - uses: actions/upload-artifact@v4
+      - name: Core tests and debug build
+        run: gradle :core:test :app:lintDebug :app:assembleDebug :app:testDebugUnitTest --no-daemon
+      - name: Upload signed debug demo APK
+        uses: actions/upload-artifact@v4
         with:
           name: demo-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - name: Test release variant compilation separately
+        if: ${{ !cancelled() }}
+        run: gradle :provider-openai:compileKotlin :sdk-openai:compileJava :app:assembleRelease --no-daemon
+  demo-smoke:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: demo-debug-apk
+          path: demo-apk
+      - name: Boot API 35 and run synthetic app smoke
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-bsd-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | avdmanager create avd --name bsd_ci_api35 --package 'system-images;android-35;google_apis;x86_64' --force
+          mkdir -p smoke-evidence
+          "$ANDROID_HOME/emulator/emulator" @bsd_ci_api35 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect > smoke-evidence/emulator.log 2>&1 &
+          emu_pid=$!
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+          timeout 240 bash -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          python3 scripts/android_demo_smoke.py demo-apk/app-debug.apk smoke-evidence
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-smoke-evidence
+          path: smoke-evidence/
+          if-no-files-found: ignore
