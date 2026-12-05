@@ -1,0 +1,101 @@
+package bsd.sdk;
+
+import com.openai.client.OpenAIClient;
+import com.openai.client.okhttp.OpenAIOkHttpClient;
+import com.openai.core.http.StreamResponse;
+import com.openai.models.responses.*;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Iterator;
+
+/** Official SDK binding. Accepts only a token supplied by the registered OAuth credential layer. */
+public final class PlanSdk {
+    private static final String BASE = "https://api.openai.com/v1";
+    public static final class Result {
+        public final String text;
+        public final Map<String,String> citations;
+        public final boolean usedWeb;
+        public Result(String text, Map<String,String> citations, boolean usedWeb) {
+            this.text=text; this.citations=citations; this.usedWeb=usedWeb;
+        }
+    }
+    public static final class Failed extends RuntimeException {
+        public final String code;
+        public Failed(String code) { super("provider_failed"); this.code=code; }
+    }
+    private static OpenAIClient client(String oauthToken) {
+        if(oauthToken==null || oauthToken.isBlank()) throw new Failed("auth_required");
+        // The SDK builder calls this bearer field apiKey; its value is the OAuth access token,
+        // never a user API key. Endpoint and no-retry behavior follow official SIWC documentation.
+        return OpenAIOkHttpClient.builder().apiKey(oauthToken).baseUrl(BASE)
+            .maxRetries(0).timeout(Duration.ofMinutes(2)).build();
+    }
+    public String models(String oauthToken) throws IOException {
+        OpenAIClient client=client(oauthToken);
+        // Official plan catalog uses a models array rather than the standard API data array.
+        // Reuse the official SDK raw response instead of a separate HTTP client.
+        try (var response=client.models().withRawResponse().list(); InputStream in=response.body()) {
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            byte[] buf=new byte[8192]; int n;
+            while((n=in.read(buf))!=-1) {
+                if(out.size()+n>1_000_000) throw new Failed("catalog_too_large");
+                out.write(buf,0,n);
+            }
+            return new String(out.toByteArray(),StandardCharsets.UTF_8);
+        } finally { client.close(); }
+    }
+    public Result complete(String oauthToken,String model,String instructions,String text,String imageDataUrl,boolean web) {
+        OpenAIClient client=client(oauthToken);
+        try {
+            var content=new ArrayList<ResponseInputContent>();
+            content.add(ResponseInputContent.ofInputText(ResponseInputText.builder().text(text).build()));
+            if(imageDataUrl!=null) {
+                if(!imageDataUrl.startsWith("data:image/jpeg;base64,") || imageDataUrl.length()>22_000_000)
+                    throw new Failed("invalid_photo");
+                content.add(ResponseInputContent.ofInputImage(ResponseInputImage.builder()
+                    .imageUrl(imageDataUrl).detail(ResponseInputImage.Detail.HIGH).build()));
+            }
+            var user=EasyInputMessage.builder().role(EasyInputMessage.Role.USER)
+                .content(EasyInputMessage.Content.ofResponseInputMessageContentList(content)).build();
+            var builder=ResponseCreateParams.builder().model(model).instructions(instructions)
+                .inputOfResponse(List.of(ResponseInputItem.ofEasyInputMessage(user)))
+                .store(false).maxOutputTokens(12000L);
+            if(web) builder.addTool(WebSearchTool.builder().type(WebSearchTool.Type.WEB_SEARCH).build()).maxToolCalls(8L);
+            Response finalResponse=null;
+            try(StreamResponse<ResponseStreamEvent> stream=client.responses().createStreaming(builder.build())) {
+                Iterator<ResponseStreamEvent> events=stream.stream().iterator();
+                long count=0;
+                while(events.hasNext()) {
+                    if(Thread.currentThread().isInterrupted()) throw new Failed("cancelled");
+                    if(++count>250000) throw new Failed("stream_limit");
+                    var event=events.next();
+                    if(event.failed().isPresent()) {
+                        var error=event.failed().get().response().error();
+                        throw new Failed(error.map(e->e.code().toString()).orElse("response_failed"));
+                    }
+                    if(event.incomplete().isPresent() || event.error().isPresent()) throw new Failed("incomplete_response");
+                    if(event.completed().isPresent()) finalResponse=event.completed().get().response();
+                }
+            }
+            if(finalResponse==null) throw new Failed("stream_not_completed");
+            StringBuilder output=new StringBuilder(); Map<String,String> citations=new LinkedHashMap<>();
+            boolean usedWeb=false;
+            for(var item:finalResponse.output()) {
+                if(item.webSearchCall().isPresent()) usedWeb=true;
+                item.message().ifPresent(message->message.content().forEach(part->part.outputText().ifPresent(t->{
+                    output.append(t.text());
+                    for(var annotation:t.annotations()) annotation.urlCitation().ifPresent(c->citations.put(c.url(),c.title()));
+                })));
+                if(output.length()>500_000) throw new Failed("output_limit");
+            }
+            return new Result(output.toString(),citations,usedWeb);
+        } finally { client.close(); }
+    }
+}

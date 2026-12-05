@@ -9,13 +9,14 @@ interface SessionPort {
     suspend fun current(): Session?
     suspend fun signOut()
 }
+data class ResearchContext(val accountId:String,val jobId:String,val reportLanguage:String)
 data class Identification(val candidates: List<Product>, val definitive: Boolean)
 data class ResearchResult(val research: Research, val verifiedCitationIds: Set<String>)
 interface ResearchPort {
     // Each call is isolated by job context. Only an authorized adapter may create citation attestations.
-    suspend fun identify(input: ProductInput, model: String, context: String): Identification
-    suspend fun claims(product: Product, input: ProductInput, model: String, context: String): List<Claim>
-    suspend fun research(claim: Claim, model: String, context: String): ResearchResult
+    suspend fun identify(input: ProductInput, model: String, context: ResearchContext): Identification
+    suspend fun claims(product: Product, input: ProductInput, model: String, context: ResearchContext): List<Claim>
+    suspend fun research(claim: Claim, model: String, context: ResearchContext): ResearchResult
 }
 interface KnowledgePort {
     suspend fun lookup(claim: Claim, at: Long): ResearchResult?
@@ -38,7 +39,7 @@ object LockedSession : SessionPort {
 }
 object LockedResearch : ResearchPort {
     private fun unavailable(): Nothing = throw ProviderFailure(FailureKind.UNAVAILABLE, "official_integration_unavailable")
-    override suspend fun identify(input: ProductInput, model: String, context: String): Identification = unavailable()
-    override suspend fun claims(product: Product, input: ProductInput, model: String, context: String): List<Claim> = unavailable()
-    override suspend fun research(claim: Claim, model: String, context: String): ResearchResult = unavailable()
+    override suspend fun identify(input: ProductInput, model: String, context: ResearchContext): Identification = unavailable()
+    override suspend fun claims(product: Product, input: ProductInput, model: String, context: ResearchContext): List<Claim> = unavailable()
+    override suspend fun research(claim: Claim, model: String, context: ResearchContext): ResearchResult = unavailable()
 }

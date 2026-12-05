@@ -11,12 +11,12 @@ class DemoSession : SessionPort {
     fun signIn() { signedIn=true }
 }
 class DemoResearch : ResearchPort {
-    override suspend fun identify(input: ProductInput,model:String,context:String): Identification {
+    override suspend fun identify(input: ProductInput,model:String,context:ResearchContext): Identification {
         delay(300)
         val p=Product("SYNTHETIC","Fixture product","150 g",provenance=listOf("fixture://bsd-demo-v1"))
         return Identification(listOf(p),true)
     }
-    override suspend fun claims(product: Product,input: ProductInput,model:String,context:String): List<Claim> {
+    override suspend fun claims(product: Product,input: ProductInput,model:String,context:ResearchContext): List<Claim> {
         delay(300)
         return listOf(
             Claim(product.id,"50% more protein","Higher protein concentration",true,Pillar.MISLEADING_TRUTH,
@@ -26,7 +26,7 @@ class DemoResearch : ResearchPort {
             Claim(product.id,"Contains 15 g protein",null,false,Pillar.UNSUPPORTED_CLAIM,
                 "fixture://package",1,"per package","protein-mass"))
     }
-    override suspend fun research(claim: Claim,model:String,context:String): ResearchResult {
+    override suspend fun research(claim: Claim,model:String,context:ResearchContext): ResearchResult {
         delay(500)
         val citation="fixture-"+claim.canonical
         // Reserved example.org URLs. These are deliberately synthetic, never verified online.

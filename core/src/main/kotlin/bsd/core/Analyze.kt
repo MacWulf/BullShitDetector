@@ -20,13 +20,14 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
             if (session == null || session.accountId != account || !session.planGranted || job.model !in session.allowedModels)
                 throw ProviderFailure(FailureKind.AUTH, "session_or_model_unavailable")
         }
+        val context=ResearchContext(account,id,job.reportLanguage)
         try {
             checkSession()
             if (!InputPolicy.valid(job.input)) throw ProviderFailure(FailureKind.INVALID_RESPONSE, "invalid_input")
             val product = job.product ?: run {
                 save(job.copy(stage=JobStage.IDENTIFYING, message=null))
                 checkSession()
-                val result = research.identify(job.input, job.model, job.id)
+                val result = research.identify(job.input, job.model, context)
                 val candidates = result.candidates.filter { it.valid() }.distinctBy { it.id }
                 if (!result.definitive || candidates.size != 1) {
                     save(job.copy(stage=JobStage.CLARIFICATION, candidates=candidates, message="confirm_product"))
@@ -37,7 +38,7 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
             save(job.copy(stage=JobStage.RESEARCHING, message=null))
             if (job.claims.isEmpty()) {
                 checkSession()
-                val claims = research.claims(product, job.input, job.model, job.id)
+                val claims = research.claims(product, job.input, job.model, context)
                 if (claims.any { !it.valid() || it.productId != product.id })
                     throw ProviderFailure(FailureKind.INVALID_RESPONSE, "invalid_claim")
                 save(job.copy(claims=claims.distinctBy { it.id }.sortedBy { it.id }))
@@ -50,7 +51,7 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                 val cachedFinding = cached?.let { engine.evaluate(claim, it.research, now, it.verifiedCitationIds) }
                 val finding = if (cachedFinding?.verdict != null) cachedFinding else {
                     checkSession()
-                    val result = research.research(claim, job.model, job.id)
+                    val result = research.research(claim, job.model, context)
                     engine.evaluate(claim, result.research, clock(), result.verifiedCitationIds)
                 }
                 save(job.copy(findings=job.findings.filterNot { it.claim.id == claim.id } + finding))
