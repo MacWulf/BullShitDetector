@@ -27,11 +27,14 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import bsd.app.ui.Copy
 import bsd.core.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -49,6 +52,7 @@ class MainActivity:ComponentActivity() {
 @Composable private fun BsdScreen(graph:Graph) {
     val c=Copy()
     val scope=rememberCoroutineScope()
+    val screenLifecycle=LocalLifecycleOwner.current.lifecycle
     var session by remember { mutableStateOf<Session?>(null) }
     var accessIssue by remember { mutableStateOf<FailureKind?>(null) }
     var accessAttempt by remember { mutableIntStateOf(0) }
@@ -225,7 +229,9 @@ class MainActivity:ComponentActivity() {
                                     if(BuildConfig.PLAN_PREVIEW) notice=c.t("Complete sign-in in your browser, then return to the app.",
                                         "Fejezd be a belépést a böngészőben, majd térj vissza az appba.")
                                     try {
-                                        val intent=graph.beginSignIn()
+                                        val intent=graph.beginSignIn {
+                                            screenLifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                                        }
                                         if(intent!=null) authLauncher.launch(intent) else {
                                             session=graph.sessions.current()
                                             Diagnostics.record(if(session==null) DiagnosticEvent.SIGN_IN_FAILED else DiagnosticEvent.SIGN_IN_OK)

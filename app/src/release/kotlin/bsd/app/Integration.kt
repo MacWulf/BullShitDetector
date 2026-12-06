@@ -22,6 +22,6 @@ internal class BuildProviders(context:Context,photos:PhotoStore) {
         override suspend fun signOut(){oauth.signOut()}
     } else LockedSession
     val research:ResearchPort=transport?.let {OpenAiResearchAdapter(it,System::currentTimeMillis)} ?: LockedResearch
-    suspend fun beginSignIn():Intent?=oauth?.begin()
+    suspend fun beginSignIn(@Suppress("UNUSED_PARAMETER") awaitUi: suspend () -> Unit):Intent?=oauth?.begin()
     suspend fun completeSignIn(intent:Intent?){oauth?.finish(intent)}
 }

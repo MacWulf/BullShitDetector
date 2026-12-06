@@ -40,14 +40,14 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
         Uri.parse("$ISSUER/api/accounts/authorize"), Uri.parse("$ISSUER/api/accounts/oauth/token")
     )
 
-    suspend fun connect() {
+    suspend fun connect(awaitUi: suspend () -> Unit) {
         // Never allow two browser attempts (or launch a second registration on rapid taps).
         if (!lock.tryLock()) return
         try {
             withTimeout(180_000) {
                 val saved = read()
                 val host = vault.get("plan-host") ?: ("urn:uuid:" + UUID.randomUUID()).also { vault.put("plan-host", it) }
-                val result = authorize(saved, host)
+                val result = authorize(saved, host, awaitUi)
                 persist(result)
             }
         } finally {
@@ -55,7 +55,7 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
         }
     }
 
-    private suspend fun authorize(saved: JSONObject?, host: String): JSONObject {
+    private suspend fun authorize(saved: JSONObject?, host: String, awaitUi: suspend () -> Unit): JSONObject {
         val existing = saved?.getString("client")
         val response = CompletableDeferred<Callback>()
         // Reuse the private diagnostic harness; no request lines with codes may be logged.
@@ -100,6 +100,10 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
             // Keep the issued ID even if the code exchange fails; do not make duplicate grants.
             val issued = saved ?: JSONObject().put("client", callback.clientId)
             if (saved == null) persist(issued)
+            // The browser has acknowledged the callback. Keep the one-time exchange in the
+            // user's resumed app, rather than consuming the code from a background activity.
+            Diagnostics.record(DiagnosticEvent.EXCHANGE_AWAITING_APP)
+            awaitUi()
             val exchange = TokenRequest.Builder(config, callback.clientId)
                 .setGrantType(GrantTypeValues.AUTHORIZATION_CODE)
                 .setAuthorizationCode(callback.code).setRedirectUri(redirect)

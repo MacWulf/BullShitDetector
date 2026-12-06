@@ -30,8 +30,8 @@ internal class BuildProviders(context: Context, photos: PhotoStore) {
         }
     }
     val research: ResearchPort = OpenAiResearchAdapter(transport, System::currentTimeMillis)
-    suspend fun beginSignIn(): Intent? {
-        oauth.connect()
+    suspend fun beginSignIn(awaitUi: suspend () -> Unit): Intent? {
+        oauth.connect(awaitUi)
         return null // connect owns the callback from the external system browser.
     }
     @Suppress("UNUSED_PARAMETER")

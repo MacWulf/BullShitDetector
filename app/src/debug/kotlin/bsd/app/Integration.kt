@@ -51,6 +51,6 @@ internal class BuildProviders(context:android.content.Context,photos:bsd.app.dat
     val sessions: SessionPort=demo
     val research: ResearchPort=DemoResearch()
     val canSignIn=true
-    suspend fun beginSignIn():android.content.Intent? {demo.signIn();return null}
+    suspend fun beginSignIn(@Suppress("UNUSED_PARAMETER") awaitUi: suspend () -> Unit):android.content.Intent? {demo.signIn();return null}
     suspend fun completeSignIn(intent:android.content.Intent?) {}
 }

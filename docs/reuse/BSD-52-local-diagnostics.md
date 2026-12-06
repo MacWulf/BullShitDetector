@@ -10,6 +10,7 @@ Jira: BSD-52. A [Windows tesztstack](https://wolfprojects.atlassian.net/browse/B
 ## A v2 export értelmezése
 - PROVIDER_REQUEST_START/END: web és kép jelző, sikertelen/értelmezett/megszakított, valamint 100 ms-os egységek. Értelmezett válasz nem egyenlő sikeres riporttal.
 - OAUTH_EXCHANGE_CAUSE: belépés vagy frissítés, az AppAuth által közölt kivétel engedélylistás kategóriája, transport/OAuth/egyéb. Kategóriát naplóz, nem kivételüzenetet, külső hibaválaszt, kódot vagy tokent. A CALLBACK_ACCEPTED önmagában nem érvényes munkamenet.
+- EXCHANGE_AWAITING_APP: a böngésző visszajelzése után a próbaapp megvárja az Android-aktivitás visszatérését, a meglévő egyszeri időkorláton belül. Az AppAuth az előtérben váltja be az egyszer használható kódot. Nincs háttérjogosultság-, DNS- vagy TLS-módosítás.
 - SDK_STREAM és SDK_SEARCH: feldolgozott események, terminális állapot, üzenet- és befejezett webes keresésszám. Ha nincs SDK sor, a megfigyelt streamfeldolgozásig még nem jutott el.
 - SDK_ANSWER és SDK_CITATION_INPUT: végső válasz fázisa, SDK-szinten felismert hivatkozások a lezárt üzenetben, terminális összegzésben és az önálló eseményben. Nulla minden csatornán azt bizonyítja, hogy az adapter nem kapott felismerhető metaadatot, nem azt, hogy biztosan mit küldött a szolgáltató a hálózaton.
 - SDK_CITATION_MATCH/REJECT: kiválasztott üzenetrészhez kötött események, elfogadott egyedi URL-ek, korlát, hibás szövegpozíció vagy URL, illetve SDK által nem leképezett események. Utóbbi csak számláló; nem maga az esemény.
