@@ -42,6 +42,8 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             if(input.kind==InputKind.PHOTO) input.value else null)
         val dto=parse<IdentificationDto>(r.text)
         val cited=r.citations.map{it.url}.toSet()
+        if (input.kind!=InputKind.PHOTO && cited.isEmpty())
+            throw ProviderFailure(FailureKind.INVALID_RESPONSE,"missing_verified_sources")
         val candidates=dto.candidates.filter { p -> p.valid() && p.provenance.all {
             it in cited || (input.kind==InputKind.PHOTO && it=="photo:visible") } }
         return Identification(candidates,dto.definitive && candidates.size==1)
@@ -51,7 +53,10 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             json.encodeToString(product)+"\nProductId: "+product.id,
             if(input.kind==InputKind.PHOTO) input.value else null)
         val cited=r.citations.map{it.url}.toSet()
-        return parse<ClaimsDto>(r.text).claims.map { it.copy(capturedAt=now()) }.also { list ->
+        val parsed = parse<ClaimsDto>(r.text)
+        if (input.kind!=InputKind.PHOTO && cited.isEmpty())
+            throw ProviderFailure(FailureKind.INVALID_RESPONSE,"missing_verified_sources")
+        return parsed.claims.map { it.copy(capturedAt=now()) }.also { list ->
             if(list.any { !it.valid() || it.productId!=product.id || (it.source !in cited && !(input.kind==InputKind.PHOTO && it.source=="photo:visible")) })
                 throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_claim_provenance")
         }

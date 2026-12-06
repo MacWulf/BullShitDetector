@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import bsd.core.DiagnosticEvent
 import bsd.core.Diagnostics
+import bsd.core.FailureKind
+import bsd.core.ProviderFailure
 import bsd.provider.OAuthCredentialPort
 import bsd.provider.PlanCredentials
 import com.nimbusds.jose.JWSAlgorithm
@@ -104,9 +106,11 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
                 .setCodeVerifier(verifier).setNonce(nonce)
                 .setAdditionalParameters(mapOf("resource" to RESOURCE)).build()
             Diagnostics.record(DiagnosticEvent.EXCHANGE_STARTED)
-            val (token, _) = send(exchange)
-            if (token == null) Diagnostics.record(DiagnosticEvent.EXCHANGE_FAILED)
-            requireNotNull(token)
+            val (token, failure) = send(exchange)
+            if (token == null) {
+                Diagnostics.record(DiagnosticEvent.EXCHANGE_FAILED)
+                throw exchangeFailure(failure)
+            }
             val id = requireNotNull(token.idToken)
             val sub = subject(id, callback.clientId, nonce)
             require(!issued.has("subject") || issued.getString("subject") == sub)
@@ -138,11 +142,11 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
             .put("scope", scopes).apply { token.idToken?.let { put("identity", it) } }
     }
 
-    private suspend fun send(request: TokenRequest): Pair<TokenResponse?, String?> =
+    private suspend fun send(request: TokenRequest): Pair<TokenResponse?, AuthorizationException?> =
         withTimeout(30_000) {
             suspendCancellableCoroutine { continuation ->
                 oauth.performTokenRequest(request) { token, failure ->
-                    if (continuation.isActive) continuation.resume(token to failure?.error)
+                    if (continuation.isActive) continuation.resume(token to failure)
                 }
             }
         }
@@ -162,8 +166,11 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
                 val (response, failure) = send(request)
                 if (response == null) {
                     Diagnostics.record(DiagnosticEvent.REFRESH_FAILED)
-                    if (isTerminalRefresh(failure)) persist(mappingOnly(saved))
-                    return@withLock null
+                    if (isTerminalRefresh(failure?.error)) {
+                        persist(mappingOnly(saved))
+                        return@withLock null
+                    }
+                    throw exchangeFailure(failure)
                 }
                 // Validate any new signed identity; retain the previously verified mapping otherwise.
                 if (response.idToken != null) require(subject(response.idToken!!, client, null) == sub)
@@ -178,13 +185,28 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
             PlanCredentials(account, client, grants, access)
         } catch (_: TimeoutCancellationException) {
             Diagnostics.record(DiagnosticEvent.REFRESH_FAILED)
-            null
+            throw ProviderFailure(FailureKind.NETWORK,"refresh_timeout")
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: ProviderFailure) {
             throw e
         } catch (_: Exception) {
             Diagnostics.record(DiagnosticEvent.REFRESH_FAILED)
             null
         }
+    }
+
+    /** Classify only documented/fixed machine values; no upstream body reaches UI or logs. */
+    private fun exchangeFailure(error:AuthorizationException?):ProviderFailure {
+        val kind=when {
+            error?.error in setOf("rate_limit_exceeded","usage_limit_exceeded") -> FailureKind.QUOTA
+            (error?.type==AuthorizationException.TYPE_GENERAL_ERROR &&
+                error.code==AuthorizationException.GeneralErrors.NETWORK_ERROR.code) ||
+                error?.error in setOf("temporarily_unavailable","server_error") -> FailureKind.NETWORK
+            error?.error in setOf("invalid_grant","access_denied","invalid_client") -> FailureKind.AUTH
+            else -> FailureKind.INVALID_RESPONSE
+        }
+        return ProviderFailure(kind,"oauth_exchange_failed")
     }
 
     // Public preview sign-out is local; remote disconnection remains in ChatGPT settings.

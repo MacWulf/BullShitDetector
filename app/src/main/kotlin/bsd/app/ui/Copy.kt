@@ -15,6 +15,13 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
     }
     // Only fixed diagnoses are exposed, never upstream bodies, inputs, URLs or exception text.
     fun problem(job:AnalysisJob):String? {
+        if(job.stage==JobStage.COMPLETE) return when (job.message) {
+            "no_checkable_claims" -> t("No checkable claims were found; this is not a positive verdict.",
+                "Nem találtunk ellenőrizhető állítást. Ez nem pozitív minősítés.")
+            "partial" -> t("Partial report: some claims remain unresolved.",
+                "Részleges jelentés: néhány állítás ellenőrzése nem zárult le.")
+            else -> null
+        }
         if(job.stage !in setOf(JobStage.FAILED,JobStage.PAUSED_AUTH,JobStage.PAUSED_QUOTA,JobStage.PAUSED_NETWORK)) return null
         val step=when {
             job.product==null -> t("Product identification","Termékazonosítás")
@@ -25,6 +32,10 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
             "missing_web_search" -> t("The model did not perform the required web search.","A modell nem végezte el a szükséges webes keresést.")
             "incomplete_or_missing_search", "incomplete_response", "stream_not_completed" ->
                 t("The AI response did not complete as required.","Az AI válasza nem a várt módon fejeződött be.")
+            "missing_verified_sources" -> t("The search completed, but did not supply verifiable citations.",
+                "A keresés lefutott, de nem érkezett ellenőrizhető forráshivatkozás.")
+            "model_refusal" -> t("The provider declined to answer.", "A szolgáltató nem adott választ.")
+            "empty_structured_output" -> t("The provider returned no usable text.", "A szolgáltató nem adott feldolgozható szöveget.")
             "invalid_structured_output" -> t("The AI response was not in the expected format.","Az AI válasza nem a várt formátumban érkezett.")
             "invalid_claim_provenance", "invalid_claim" ->
                 t("A claim could not be tied to a verified source or product.","Egy állítást nem sikerült igazolt forráshoz vagy termékhez kötni.")
@@ -39,6 +50,15 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
             else -> return null
         }
         return "$step: $reason"
+    }
+    fun sessionProblem(kind:FailureKind):String = when (kind) {
+        FailureKind.NETWORK -> t("Could not check access. Check your connection and try again.",
+            "A hozzáférés nem ellenőrizhető. Nézd meg a kapcsolatot és próbáld újra.")
+        FailureKind.QUOTA -> t("The plan limit is reached.", "A keret kimerült.")
+        FailureKind.AUTH, FailureKind.UNAVAILABLE -> t("Sign-in or plan access is required.",
+            "Belépés vagy előfizetési jogosultság szükséges.")
+        FailureKind.INVALID_RESPONSE -> t("The access check returned an unexpected answer.",
+            "A hozzáférés ellenőrzése váratlan választ adott.")
     }
     fun stage(s:JobStage)=when(s) {
         JobStage.QUEUED -> t("Queued","Indítás")

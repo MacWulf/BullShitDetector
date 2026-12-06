@@ -8,7 +8,8 @@ enum class DiagnosticEvent(val detail: Boolean = false) {
     JOB_QUEUED(true), WORK_STARTED(true), WORK_CANCELLED(true), WORK_FAILED,
     IDENTIFYING(true), CLARIFICATION(true), RESEARCHING(true), COMPLETE(true), CANCELLED(true),
     AUTH_FAILURE, QUOTA_FAILURE, NETWORK_FAILURE, INVALID_RESPONSE, UNEXPECTED_FAILURE,
-    MISSING_WEB_SEARCH, STREAM_INCOMPLETE, STREAM_NOT_COMPLETED, PROVIDER_BAD_REQUEST,
+    MISSING_WEB_SEARCH, MISSING_VERIFIED_SOURCES, INVALID_STRUCTURED_OUTPUT, EMPTY_STRUCTURED_OUTPUT,
+    MODEL_REFUSAL, NO_CHECKABLE_CLAIMS, STREAM_INCOMPLETE, STREAM_NOT_COMPLETED, PROVIDER_BAD_REQUEST,
     PROVIDER_NOT_FOUND, PROVIDER_UNPROCESSABLE, PROVIDER_REQUEST_FAILED,
     WEB_EVIDENCE, CATALOG_LOADED(true)
 }
@@ -31,6 +32,10 @@ object Diagnostics {
         record(category)
         val code = when (reason) {
             "missing_web_search" -> DiagnosticEvent.MISSING_WEB_SEARCH
+            "missing_verified_sources" -> DiagnosticEvent.MISSING_VERIFIED_SOURCES
+            "invalid_structured_output" -> DiagnosticEvent.INVALID_STRUCTURED_OUTPUT
+            "empty_structured_output" -> DiagnosticEvent.EMPTY_STRUCTURED_OUTPUT
+            "model_refusal" -> DiagnosticEvent.MODEL_REFUSAL
             "incomplete_response" -> DiagnosticEvent.STREAM_INCOMPLETE
             "stream_not_completed" -> DiagnosticEvent.STREAM_NOT_COMPLETED
             "server_bad_request" -> DiagnosticEvent.PROVIDER_BAD_REQUEST

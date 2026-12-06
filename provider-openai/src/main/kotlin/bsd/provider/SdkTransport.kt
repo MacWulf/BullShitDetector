@@ -25,19 +25,32 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
             throw ProviderFailure(FailureKind.AUTH,"plan_grant_required")
         return c
     }
-    suspend fun modelCatalog(accountId:String):Map<String,String> {
-        val c=authorized(accountId)
-        return providerCall {
-            json.decodeFromString<Catalog>(sdk.models(c.accessToken)).models
-                .filter {it.visibility=="list" && it.slug.isNotBlank() && it.display_name.isNotBlank()}
-                .associate {it.slug to it.display_name}
-                .also { Diagnostics.record(DiagnosticEvent.CATALOG_LOADED, it.size) }
-        }
+    // Cache only model names for a single verified account/client, never a token or a grant.
+    private val catalogLock=kotlinx.coroutines.sync.Mutex()
+    private data class CachedCatalog(val account:String,val client:String,val loaded:Long,val models:Map<String,String>)
+    private var cache:CachedCatalog?=null
+    private suspend fun models(c:PlanCredentials):Map<String,String> {
+        catalogLock.lock()
+        try {
+            val now=System.nanoTime()
+            val old=cache
+            if (old!=null && old.account==c.accountId && old.client==c.clientId &&
+                now-old.loaded in 0..15_000_000_000L) return old.models
+            return providerCall {
+                json.decodeFromString<Catalog>(sdk.models(c.accessToken)).models
+                    .filter {it.visibility=="list" && it.slug.isNotBlank() && it.display_name.isNotBlank()}
+                    .associate {it.slug to it.display_name}
+                    .also { Diagnostics.record(DiagnosticEvent.CATALOG_LOADED, it.size) }
+            }.also { cache=CachedCatalog(c.accountId,c.clientId,System.nanoTime(),it) }
+        } finally { catalogLock.unlock() }
+    }
+    suspend fun clearCatalog() {
+        catalogLock.lock()
+        try { cache=null } finally { catalogLock.unlock() }
     }
     override suspend fun grant(accountId:String):PlanGrant? {
-        val c=authorized(accountId)
-        val models=modelCatalog(accountId)
-        return PlanGrant(accountId,c.clientId,c.scopes,models.keys)
+        val c=authorized(accountId) // Always get fresh validated OAuth credentials before touching cache.
+        return PlanGrant(accountId,c.clientId,c.scopes,models(c).keys)
     }
     override suspend fun complete(accountId:String,model:String,instructions:String,data:String,photoId:String?,web:Boolean):CompletedResponse {
         val c=authorized(accountId)
@@ -60,7 +73,7 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
             else -> FailureKind.INVALID_RESPONSE
         }
         val reason=when(code) {
-            "incomplete_response", "stream_not_completed" -> code
+            "incomplete_response", "stream_not_completed", "empty_structured_output", "model_refusal" -> code
             else -> "official_provider_error"
         }
         throw ProviderFailure(kind,reason)

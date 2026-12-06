@@ -44,11 +44,15 @@ class MainActivity:ComponentActivity() {
     val c=Copy()
     val scope=rememberCoroutineScope()
     var session by remember { mutableStateOf<Session?>(null) }
-    LaunchedEffect(Unit) {
+    var accessIssue by remember { mutableStateOf<FailureKind?>(null) }
+    var accessAttempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(accessAttempt) {
+        accessIssue=null
         try {
             session=withContext(Dispatchers.IO) { graph.sessions.current() }
             if (session==null) Diagnostics.record(DiagnosticEvent.SESSION_MISSING)
         } catch (e: CancellationException) { throw e }
+          catch (e: ProviderFailure) { accessIssue=e.kind; Diagnostics.failure(e.kind,e.message) }
           catch (_: Exception) { Diagnostics.record(DiagnosticEvent.STARTUP_FAILED) }
     }
     val account=session?.accountId
@@ -143,6 +147,11 @@ class MainActivity:ComponentActivity() {
                     photo=null; inputKind=InputKind.NAME.name; name=""; manual=false
                     selected=id; tab=0; notice=""
                 } else notice=c.t("Check input, access and active analysis.","Ellenőrizd a bemenetet, jogosultságot és az aktív vizsgálatot.")
+            } catch(e:CancellationException) { throw e }
+              catch(e:ProviderFailure) { Diagnostics.failure(e.kind,e.message); notice=c.sessionProblem(e.kind) }
+              catch(_:Exception) {
+                Diagnostics.record(DiagnosticEvent.UNEXPECTED_FAILURE)
+                notice=c.t("Could not start the analysis.", "Az elemzés nem indult el.")
             } finally { submitting=false }
         }
     }
@@ -196,6 +205,11 @@ class MainActivity:ComponentActivity() {
                             Text(c.t("Connect ChatGPT","ChatGPT csatlakoztatása"),style=MaterialTheme.typography.headlineSmall)
                             Text(c.t("Reports stay on this device. Live checks send the product input to OpenAI.",
                                 "A jelentések az eszközön maradnak. Éles vizsgálatnál a termékadat az OpenAI-hoz kerül."))
+                            val issue=accessIssue
+                            if(issue!=null) {
+                                Text(c.sessionProblem(issue))
+                                OutlinedButton(onClick={accessAttempt++}) { Text(c.t("Check access again","Hozzáférés újraellenőrzése")) }
+                            }
                             if(!graph.canSignIn) Text(c.t("Official ChatGPT access is not available in this build.",
                                 "Ebben a verzióban nincs hivatalos ChatGPT-hozzáférés."))
                             Button(onClick={
@@ -214,6 +228,10 @@ class MainActivity:ComponentActivity() {
                                                 "A ChatGPT-hozzáférés nem igazolható. Nem váltunk fizetős API-ra.")
                                         }
                                     } catch(e:CancellationException) { throw e }
+                                    catch(e:ProviderFailure) {
+                                        accessIssue=e.kind; Diagnostics.failure(e.kind,e.message)
+                                        notice=c.sessionProblem(e.kind)
+                                    }
                                     catch(_:Exception){
                                         Diagnostics.record(DiagnosticEvent.SIGN_IN_FAILED)
                                         notice=c.t("Sign-in unavailable.","A bejelentkezés nem elérhető.")

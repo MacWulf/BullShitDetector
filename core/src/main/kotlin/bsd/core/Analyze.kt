@@ -63,7 +63,13 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                 }
                 save(job.copy(findings=job.findings.filterNot { it.claim.id == claim.id } + finding))
             }
-            save(job.copy(stage=JobStage.COMPLETE, message=if (job.findings.any { it.verdict == null }) "partial" else null))
+            val resultCode = when {
+                job.claims.isEmpty() -> "no_checkable_claims"
+                job.findings.any { it.verdict == null } -> "partial"
+                else -> null
+            }
+            if (resultCode=="no_checkable_claims") Diagnostics.record(DiagnosticEvent.NO_CHECKABLE_CLAIMS)
+            save(job.copy(stage=JobStage.COMPLETE, message=resultCode))
         } catch (e: CancellationException) { throw e }
         catch (e: ProviderFailure) {
             Diagnostics.failure(e.kind, e.message)

@@ -21,10 +21,13 @@ internal class BuildProviders(context: Context, photos: PhotoStore) {
                 throw e
             } catch (e: ProviderFailure) {
                 Diagnostics.failure(e.kind, e.message)
-                null
+                if (e.kind==FailureKind.AUTH) null else throw e
             }
         }
-        override suspend fun signOut() = oauth.signOut()
+        override suspend fun signOut() {
+            oauth.signOut()
+            transport.clearCatalog()
+        }
     }
     val research: ResearchPort = OpenAiResearchAdapter(transport, System::currentTimeMillis)
     suspend fun beginSignIn(): Intent? {

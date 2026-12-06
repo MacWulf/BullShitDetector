@@ -48,7 +48,7 @@ public class PlanSdkTest {
     }
 
     @Test public void finalSearchAndMissingCitationsAreSeparate() throws Exception {
-        var result=reply(null,WEB);
+        var result=reply(null,WEB+","+NO_SOURCE);
         assertTrue(result.usedWeb);
         assertEquals(0,result.completedSearchEvents);
         assertEquals(1,result.completedFinalSearches);
@@ -58,11 +58,43 @@ public class PlanSdkTest {
     @Test public void neitherStartedSearchNorCitationsAloneProveCompletedSearch() throws Exception {
         assertFalse(reply("in_progress",MESSAGE).usedWeb);
         assertFalse(reply(null,MESSAGE).usedWeb);
-        assertFalse(reply(null,"").usedWeb);
+        assertEquals("empty_structured_output",assertThrows(PlanSdk.Failed.class,()->reply(null,"")).code);
     }
 
     @Test public void completedToolWithoutTerminalResponseIsNotAccepted() {
         var error=assertThrows(PlanSdk.Failed.class, () -> PlanSdk.readResult(List.<ResponseStreamEvent>of().iterator()));
         assertEquals("stream_not_completed",error.code);
+    }
+
+    private static final String NO_SOURCE = MESSAGE.substring(0,MESSAGE.indexOf("\"annotations\":"))+"\"annotations\":[]}]}";
+    private static ResponseStreamEvent read(String value) throws Exception {
+        return ObjectMappers.jsonMapper().readValue(value, ResponseStreamEvent.class);
+    }
+    private static ResponseStreamEvent terminal(String output) throws Exception {
+        return read("{\"type\":\"response.completed\",\"sequence_number\":4,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"completed\",\"output\":["+output+"]}}");
+    }
+    private static ResponseStreamEvent citation(String message,long content,long end) throws Exception {
+        return read("{\"type\":\"response.output_text.annotation.added\",\"sequence_number\":1,\"annotation_index\":0,\"output_index\":0,\"content_index\":"+content+",\"item_id\":\""+message+"\",\"annotation\":{\"type\":\"url_citation\",\"start_index\":0,\"end_index\":"+end+",\"url\":\"https://example.com/\",\"title\":\"Example\"}}");
+    }
+    @Test public void typedStreamCitationMustBelongToCompletedMessagePartAndValidSpan() throws Exception {
+        var complete=terminal(NO_SOURCE);
+        assertEquals(1,PlanSdk.readResult(List.of(citation("msg_fixture",0,6),complete).iterator()).citations.size());
+        for(var bad:List.of(citation("unrelated",0,6),citation("msg_fixture",1,6),citation("msg_fixture",0,100))) {
+            assertTrue(PlanSdk.readResult(List.of(bad,complete).iterator()).citations.isEmpty());
+        }
+    }
+    @Test public void completedItemCanSupplyFinalTextButCommentaryCannotPolluteIt() throws Exception {
+        String commentary=NO_SOURCE.replace("\"role\":\"assistant\"","\"role\":\"assistant\",\"phase\":\"commentary\"")
+            .replace("msg_fixture","msg_commentary").replace("\"fixture\"","\"Progress\"");
+        String answer=NO_SOURCE.replace("\"role\":\"assistant\"","\"role\":\"assistant\",\"phase\":\"final_answer\"");
+        var done=read("{\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":1,\"item\":"+answer+"}");
+        var result=PlanSdk.readResult(List.of(citation("msg_fixture",0,6),done,terminal(commentary)).iterator());
+        assertEquals("fixture",result.text);
+        assertEquals(1,result.citations.size());
+    }
+    @Test public void refusalIsNotParsedAsJsonAndDoesNotProduceAReport() throws Exception {
+        String msg="{\"type\":\"message\",\"id\":\"msg_fixture\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"Fixture refusal\"}]}";
+        var error=assertThrows(PlanSdk.Failed.class, () -> PlanSdk.readResult(List.of(terminal(msg)).iterator()));
+        assertEquals("model_refusal",error.code);
     }
 }
