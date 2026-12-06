@@ -13,6 +13,10 @@ import bsd.app.ui.Copy
 import bsd.core.*
 import kotlinx.coroutines.launch
 
+private fun researchDecisionText(reason:String,c:Copy)=if(reason=="research_response_inconclusive")
+    c.t("The evidence response could not be verified. No verdict was issued.",
+        "A bizonyítékokra kapott válasz nem volt ellenőrizhető. Nincs minősítés.") else reason
+
 @Composable internal fun JobCard(j:AnalysisJob,c:Copy,onClick:()->Unit) {
     Card(onClick=onClick,modifier=Modifier.fillMaxWidth().testTag("job_"+j.id)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -59,7 +63,7 @@ import kotlinx.coroutines.launch
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 VerdictBadge(f,c)
                 Text(f.claim.original,style=MaterialTheme.typography.titleMedium)
-                Text(f.decisionReason,style=MaterialTheme.typography.bodyMedium)
+                Text(researchDecisionText(f.decisionReason,c),style=MaterialTheme.typography.bodyMedium)
                 Text(c.t("Claim details","Állítás részletei"),color=MaterialTheme.colorScheme.primary)
             }
         }
@@ -92,10 +96,10 @@ import kotlinx.coroutines.launch
             Text(finding.claim.original,style=MaterialTheme.typography.titleMedium)
             finding.claim.interpretation?.let { Text(c.t("Implied meaning: ","Sugallt jelentés: ")+it) }
             Text(c.t("Why this verdict?","Miért ez a minősítés?"),style=MaterialTheme.typography.titleSmall)
-            Text(finding.decisionReason)
+            Text(researchDecisionText(finding.decisionReason,c))
             if(finding.research.rationale.isNotBlank()) Text(finding.research.rationale)
             Text(c.t("Applicability and uncertainty","Alkalmazhatóság és bizonytalanság"),style=MaterialTheme.typography.titleSmall)
-            Text(finding.research.uncertainty)
+            if(finding.research.uncertainty!="research_response_inconclusive") Text(finding.research.uncertainty)
             Text(c.t("Rule: ","Szabály: ")+finding.ruleVersion)
             Text(c.t("Sources","Források"),style=MaterialTheme.typography.titleSmall)
             if(sources.isEmpty()) Text(c.t("No source recorded for this claim.","Ehhez az állításhoz nincs rögzített forrás."))

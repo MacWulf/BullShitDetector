@@ -58,8 +58,20 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                 val cachedFinding = cached?.let { engine.evaluate(claim, it.research, now, it.verifiedCitationIds) }
                 val finding = if (cachedFinding?.verdict != null) cachedFinding else {
                     checkSession()
-                    val result = research.research(claim, job.model, context)
-                    engine.evaluate(claim, result.research, clock(), result.verifiedCitationIds)
+                    try {
+                        val result = research.research(claim, job.model, context)
+                        engine.evaluate(claim, result.research, clock(), result.verifiedCitationIds)
+                    } catch (e: ProviderFailure) {
+                        // A single malformed evidence response must not erase the other findings.
+                        // Network, plan/quota and login failures still pause and preserve the job.
+                        if(e.kind!=FailureKind.INVALID_RESPONSE || e.message !in setOf(
+                                "invalid_structured_output","missing_web_search","missing_verified_sources","model_refusal")) throw e
+                        Diagnostics.failure(e.kind,e.message)
+                        Diagnostics.record(DiagnosticEvent.CLAIM_RESEARCH_INCONCLUSIVE)
+                        val unresolved=Research(emptyList(),emptyList(),Closure.OPEN,"","research_response_inconclusive")
+                        engine.evaluate(claim,unresolved,clock(),emptySet())
+                            .copy(verdict=null,conflict=false,decisionReason="research_response_inconclusive")
+                    }
                 }
                 save(job.copy(findings=job.findings.filterNot { it.claim.id == claim.id } + finding))
             }

@@ -105,6 +105,15 @@ class FullFlowTest {
         println("PASS missing research citation: partial report, no verdict")
     }
     run {
+        val s=state();val f=Fake();val sorted=listOf(c1,c2).sortedBy{it.id}
+        f.response(idBody()); f.response(claimsBody(sorted)); f.response("not JSON"); f.response(researchBody(sorted[1]))
+        exec(s,f)
+        check(s.job.stage==JobStage.COMPLETE && s.job.message=="partial" && s.job.findings.size==2)
+        check(s.job.findings[0].verdict==null && s.job.findings[0].decisionReason=="research_response_inconclusive")
+        check(s.job.findings[1].verdict==Verdict.SUBSTANTIATED && f.count==4)
+        println("PASS malformed evidence for one claim preserves completion and verified verdict for other claims")
+    }
+    run {
         val s=state();val f=Fake();f.response(idBody());f.response(claimsBody(emptyList()))
         exec(s,f);check(s.job.stage==JobStage.COMPLETE && s.job.message=="no_checkable_claims" && s.job.findings.isEmpty())
         println("PASS no claims: not reported as an unqualified success")
