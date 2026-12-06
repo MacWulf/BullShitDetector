@@ -2,8 +2,9 @@
 """Exercise the actual private Plan Flow APK without a ChatGPT account."""
 import pathlib
 import re
+import subprocess
 import sys
-import time
+import xml.etree.ElementTree as ET
 
 from android_demo_smoke import adb, snapshot, wait_nodes
 
@@ -16,7 +17,7 @@ def exact(node, name):
 
 
 def click(node):
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node["bounds"] if isinstance(node, dict) else node.get("bounds")))
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
@@ -25,9 +26,26 @@ def node(name):
     return next(n for n in nodes if exact(n, name))
 
 
-def dismiss_keyboard():
-    if re.search(r"(?:mInputShown|mIsInputViewShown)=true", adb("shell", "dumpsys", "input_method")):
-        adb("shell", "input", "keyevent", "4")
+def picker_node(n):
+    return (n.get("package") or "").endswith(".documentsui")
+
+
+def save_button(n):
+    return picker_node(n) and (exact(n, "Save") or (n.get("resource-id") or "").endswith(":id/action_menu_save"))
+
+
+def roots_button(n):
+    desc = (n.get("content-desc") or "").lower()
+    return picker_node(n) and ("roots" in desc or desc == "open navigation drawer")
+
+
+def downloads_root(n):
+    return picker_node(n) and exact(n, "Downloads") and ((n.get("resource-id") or "").endswith(":id/root_name") or n.get("resource-id") == "android:id/title")
+
+
+def wait_node(label, pred):
+    ns = wait_nodes(label, lambda ns: any(pred(n) for n in ns))
+    return next(n for n in ns if pred(n))
 
 
 def settings():
@@ -42,17 +60,11 @@ def settings():
 
 def export(evidence, name):
     click(node("Export diagnostics"))
-    # Select Downloads explicitly through the Android picker; never use a network destination.
-    dismiss_keyboard()
-    ns = snapshot()
-    if not any(exact(n, "Downloads") for n in ns):
-        candidates = [n for n in ns if "roots" in (n.get("content-desc") or "").lower() or
-                      (n.get("content-desc") or "") in ("Show roots", "Open navigation drawer")]
-        if candidates:
-            click(candidates[0])
-            click(node("Downloads"))
-    time.sleep(1)
-    click(node("Save"))
+    # Wait for the system picker itself. BACK can cancel it, even when IME state looks stale.
+    wait_node("DocumentsUI Save", save_button)
+    click(wait_node("DocumentsUI roots", roots_button))
+    click(wait_node("Downloads root entry", downloads_root))
+    click(wait_node("Save in DocumentsUI", save_button))
     node("Diagnostic report saved.")
     value = adb("exec-out", "cat", REMOTE)
     (evidence / f"{name}.txt").write_text(value + "\n", encoding="utf-8")
@@ -68,8 +80,10 @@ def main():
     assert "Success" in adb("install", str(apk), timeout=120)
     adb("shell", "input", "keyevent", "82")
     settings()
+    print("PASS exact private APK: install and Settings without login", flush=True)
     first = export(evidence, "plan-first")
     assert "detailed=false" in first and "|APP_STARTED|" in first, first
+    print("PASS exact private APK: Downloads export", flush=True)
     ns = snapshot()
     switches = [n for n in ns if n.get("class")=="android.widget.Switch"]
     assert len(switches)==1, [n.get("text") for n in ns]
@@ -80,6 +94,7 @@ def main():
     assert "detailed=true" in second and "|SESSION_MISSING|" in second, second
     assert {line for line in first.splitlines() if "|APP_STARTED|" in line}.issubset(second.splitlines())
     assert second.count("|APP_STARTED|")>=2, second
+    print("PASS exact private APK: persisted events and opt-in after restart", flush=True)
     click(node("Clear diagnostics"))
     click(node("Clear"))
     node("Local diagnostics cleared.")
@@ -89,4 +104,19 @@ def main():
 
 
 if __name__=="__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        # Capture only the simulator that ran with no account and no user content.
+        try:
+            if adb("get-serialno").startswith("emulator-"):
+                output = pathlib.Path(sys.argv[2])
+                output.mkdir(parents=True, exist_ok=True)
+                (output / "plan-failure.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+                (output / "plan-failure-ui.txt").write_text(
+                    "\n".join(ET.tostring(n, encoding="unicode", method="xml").split("><", 1)[0] for n in snapshot()),
+                    encoding="utf-8",
+                )
+        except (subprocess.SubprocessError, ET.ParseError, OSError):
+            pass
+        raise
