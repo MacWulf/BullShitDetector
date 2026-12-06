@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the actual private Plan Flow APK without a ChatGPT account."""
+import hashlib
 import pathlib
 import re
 import subprocess
@@ -9,7 +10,7 @@ import xml.etree.ElementTree as ET
 from android_demo_smoke import adb, snapshot, wait_nodes
 
 PACKAGE = "hu.macwulf.bullshitdetector.planflow"
-REMOTE = "/sdcard/Download/bsd-diagnostics.txt"
+DOWNLOAD_DIR = "/sdcard/Download"
 
 
 def exact(node, name):
@@ -31,7 +32,20 @@ def picker_node(n):
 
 
 def save_button(n):
-    return picker_node(n) and (exact(n, "Save") or (n.get("resource-id") or "").endswith(":id/action_menu_save"))
+    return (
+        picker_node(n) and n.get("enabled") == "true"
+        and n.get("class") == "android.widget.Button"
+        and (n.get("resource-id") in {"android:id/button1", "com.google.android.documentsui:id/action_menu_save"}
+             or (n.get("text") or "").strip().casefold() == "save")
+    )
+
+
+def in_downloads(ns):
+    crumbs = [
+        n.get("text") for n in ns
+        if picker_node(n) and (n.get("resource-id") or "").endswith(":id/breadcrumb_text")
+    ]
+    return crumbs == ["Downloads"]
 
 
 def roots_button(n):
@@ -40,7 +54,9 @@ def roots_button(n):
 
 
 def downloads_root(n):
-    return picker_node(n) and exact(n, "Downloads") and ((n.get("resource-id") or "").endswith(":id/root_name") or n.get("resource-id") == "android:id/title")
+    return picker_node(n) and exact(n, "Downloads") and (
+        (n.get("resource-id") or "").endswith(":id/root_name") or n.get("resource-id") == "android:id/title"
+    )
 
 
 def wait_node(label, pred):
@@ -58,17 +74,28 @@ def settings():
     node("Export diagnostics")
 
 
+def exported_paths():
+    # Android can append a numeric suffix when the same suggested name is saved again.
+    paths = adb("shell", "find /sdcard/Download -maxdepth 1 -type f -name 'bsd-diagnostics*.txt'").splitlines()
+    return {p for p in paths if re.fullmatch(re.escape(DOWNLOAD_DIR) + r"/bsd-diagnostics(?: \(\d+\))?\.txt", p)}
+
+
 def export(evidence, name):
+    before = exported_paths()
     click(node("Export diagnostics"))
     # Wait for the system picker itself. BACK can cancel it, even when IME state looks stale.
-    wait_node("DocumentsUI Save", save_button)
-    click(wait_node("DocumentsUI roots", roots_button))
-    click(wait_node("Downloads root entry", downloads_root))
-    click(wait_node("Save in DocumentsUI", save_button))
+    ns = wait_nodes("DocumentsUI with Save", lambda ns: any(save_button(n) for n in ns))
+    if not in_downloads(ns):
+        click(wait_node("DocumentsUI roots", roots_button))
+        click(wait_node("Downloads root entry", downloads_root))
+        ns = wait_nodes("Downloads root with Save", lambda ns: in_downloads(ns) and any(save_button(n) for n in ns))
+    click(next(n for n in ns if save_button(n)))
     node("Diagnostic report saved.")
-    value = adb("exec-out", "cat", REMOTE)
+    new_paths = exported_paths() - before
+    assert len(new_paths) == 1, f"Expected exactly one newly saved diagnostics file, found {len(new_paths)}"
+    remote = next(iter(new_paths))
+    value = adb("exec-out", "cat '" + remote + "'")
     (evidence / f"{name}.txt").write_text(value + "\n", encoding="utf-8")
-    adb("shell", "rm", REMOTE)
     return value
 
 
@@ -77,7 +104,11 @@ def main():
     evidence.mkdir(parents=True, exist_ok=True)
     assert adb("get-serialno").startswith("emulator-"), "Refusing physical device"
     assert adb("shell", "getprop", "sys.boot_completed") == "1"
+    adb("shell", "wm", "size", "1080x2160")
+    adb("shell", "wm", "density", "360")
+    print("Plan Flow APK SHA-256: " + hashlib.sha256(apk.read_bytes()).hexdigest(), flush=True)
     assert "Success" in adb("install", str(apk), timeout=120)
+    assert adb("shell", "pm", "path", PACKAGE).startswith("package:")
     adb("shell", "input", "keyevent", "82")
     settings()
     print("PASS exact private APK: install and Settings without login", flush=True)
@@ -87,15 +118,19 @@ def main():
     ns = snapshot()
     switches = [n for n in ns if n.get("class")=="android.widget.Switch"]
     assert len(switches)==1, [n.get("text") for n in ns]
+    assert switches[0].get("checked") == "false"
     click(switches[0])
+    wait_node("Detailed events enabled", lambda n: n.get("class") == "android.widget.Switch" and n.get("checked") == "true")
     adb("shell", "am", "force-stop", PACKAGE)
     settings()
+    wait_node("Detailed events still enabled", lambda n: n.get("class") == "android.widget.Switch" and n.get("checked") == "true")
     second = export(evidence, "plan-reopened")
     assert "detailed=true" in second and "|SESSION_MISSING|" in second, second
     assert {line for line in first.splitlines() if "|APP_STARTED|" in line}.issubset(second.splitlines())
     assert second.count("|APP_STARTED|")>=2, second
     print("PASS exact private APK: persisted events and opt-in after restart", flush=True)
     click(node("Clear diagnostics"))
+    node("Clear local diagnostics?")
     click(node("Clear"))
     node("Local diagnostics cleared.")
     third=export(evidence,"plan-cleared")
@@ -114,7 +149,7 @@ if __name__=="__main__":
                 output.mkdir(parents=True, exist_ok=True)
                 (output / "plan-failure.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
                 (output / "plan-failure-ui.txt").write_text(
-                    "\n".join(ET.tostring(n, encoding="unicode", method="xml").split("><", 1)[0] for n in snapshot()),
+                    "\n".join(ET.tostring(ET.Element("node", n.attrib), encoding="unicode") for n in snapshot()),
                     encoding="utf-8",
                 )
         except (subprocess.SubprocessError, ET.ParseError, OSError):

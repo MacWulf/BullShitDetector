@@ -11,7 +11,7 @@ on:
       - 'gradle.properties'
       - 'scripts/android_demo_smoke.py'
       - 'scripts/android_plan_flow_smoke.py'
-      - 'scripts/android_ci_smoke.sh'
+      - 'scripts/test_android_plan_flow_smoke.py'
       - '.github/workflows/android-ci.yml'
 permissions:
   contents: read
@@ -81,12 +81,6 @@ jobs:
         with:
           name: demo-debug-apk
           path: demo-apk
-      - name: Download exact Plan Flow candidate for QA
-        if: ${{ needs.build.outputs.plan-artifact != '' && startsWith(github.head_ref, 'poc/bsd-2-flow-') }}
-        uses: actions/download-artifact@v4
-        with:
-          name: bsd-plan-preview-apk
-          path: plan-apk
       - name: Enable KVM for the hosted Android emulator
         shell: bash
         run: |
@@ -107,7 +101,7 @@ jobs:
           arch: x86_64
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
-          script: sh scripts/android_ci_smoke.sh ${{ startsWith(github.head_ref, 'poc/bsd-2-flow-') }}
+          script: python3 scripts/android_demo_smoke.py demo-apk/app-debug.apk smoke-evidence
       - name: Upload emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -116,3 +110,51 @@ jobs:
           path: smoke-evidence/
           if-no-files-found: ignore
 
+  plan-flow-smoke:
+    needs: build
+    if: ${{ !cancelled() && startsWith(github.head_ref, 'poc/bsd-2-flow-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Replay captured Android picker controls
+        run: python3 -m unittest discover -s scripts -p test_android_plan_flow_smoke.py -v
+      - name: Require this run's Plan Flow candidate
+        env:
+          PLAN_ARTIFACT_ID: ${{ needs.build.outputs.plan-artifact }}
+        run: test -n "$PLAN_ARTIFACT_ID"
+      - name: Download exact Plan Flow candidate for QA
+        uses: actions/download-artifact@v4
+        with:
+          name: bsd-plan-preview-apk
+          path: plan-apk
+      - name: Enable KVM for the hosted Android emulator
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-bsd-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          if [ -c /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+          else
+            echo "KVM device unavailable; permit software CPU emulation"
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
+      - name: Run the exact Plan Flow APK on fresh Android API 35
+        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
+          script: python3 scripts/android_plan_flow_smoke.py plan-apk/app-planPreview.apk plan-flow-evidence
+      - name: Upload exact Plan Flow evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plan-flow-smoke-evidence
+          path: plan-flow-evidence/
+          if-no-files-found: warn
