@@ -43,12 +43,13 @@ private class Fake:OfficialResponsesTransport {
     var count=0
     var granted=true
     var photoCalls=0
+    val webFlags=mutableListOf<Boolean>()
     private val responses=java.util.ArrayDeque<() -> CompletedResponse>()
     fun response(text:String,citations:Set<RetrievedCitation> = verified, web:Boolean=true) { responses.add { CompletedResponse(text,citations,true,web) } }
     fun failure(kind:FailureKind){responses.add { throw ProviderFailure(kind,"fixture") }}
     override suspend fun grant(accountId:String)=if(granted) PlanGrant(code,code,setOf("resource.invoke","chatgpt.tokens.use.direct"),setOf(code)) else null
     override suspend fun complete(accountId:String,model:String,instructions:String,data:String,photoId:String?,web:Boolean):CompletedResponse {
-        count++; if(photoId!=null)photoCalls++; return responses.removeFirst().invoke()
+        count++; webFlags.add(web); if(photoId!=null)photoCalls++; return responses.removeFirst().invoke()
     }
 }
 private fun state(kind:InputKind=InputKind.NAME):MemoryStore {
@@ -62,13 +63,24 @@ class FullFlowTest {
 @Test fun auditedResponsesToReportMatrix() = runBlocking {
     for(kind in InputKind.entries){
         val s=state(kind);val f=Fake()
-        f.response(idBody());f.response(claimsBody(listOf(c1)));f.response(researchBody(c1))
+        f.response(idBody())
+        if(kind==InputKind.PHOTO) {
+            f.response(claimsBody(listOf(c1.copy(source="photo:visible"))),emptySet(),web=false)
+        } else f.response(claimsBody(listOf(c1)))
+        f.response(researchBody(c1))
         exec(s,f)
         check(s.job.stage==JobStage.COMPLETE && s.job.findings.single().verdict==Verdict.SUBSTANTIATED){s.job.toString()}
         check(f.count==3 && f.photoCalls==(if (kind==InputKind.PHOTO) 2 else 0))
+        check(f.webFlags==listOf(true,kind!=InputKind.PHOTO,true))
         check(s.job.findings.single().research.evidence.single().source.url==source)
         check(json.decodeFromString<AnalysisJob>(json.encodeToString(s.job))==s.job)
         println("PASS ${kind.name}: identify -> claims -> research -> persisted-model report roundtrip")
+    }
+    run {
+        val s=state(InputKind.PHOTO); val f=Fake()
+        f.response(idBody()); f.response(claimsBody(emptyList()),emptySet(),web=false)
+        exec(s,f)
+        check(f.webFlags==listOf(true,false) && s.job.stage==JobStage.COMPLETE && s.job.message=="no_checkable_claims")
     }
     run {
         val s=state();val f=Fake();f.response(idBody(),emptySet());exec(s,f)

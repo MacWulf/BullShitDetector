@@ -73,9 +73,12 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
         return Identification(candidates,dto.definitive && candidates.size==1)
     }
     override suspend fun claims(product:Product,input:ProductInput,model:String,context:ResearchContext):List<Claim> {
-        val r=call(context,model,"""Extract exact explicit claims and separately labeled implicit interpretations. Do not treat brand names alone as claims. JSON {"claims":[{"productId":"provided id","original":"verbatim","interpretation":null,"implicit":false,"pillar":"MISLEADING_TRUTH|PSEUDOSCIENCE|UNSUPPORTED_CLAIM","source":"cited URL or photo:visible","capturedAt":1,"conditions":"specific applicability","canonical":"semantic claim","synonyms":[]}]}. Use the provided productId exactly.""",
+        val photo=input.kind==InputKind.PHOTO
+        val scope=if(photo) "Read only the supplied photograph. Extract explicit, legible, checkable claims without using outside information. Use photo:visible as source. If no claim is legible return {\"claims\":[]}. Do not infer nutrition, ingredients, or suitability from the product name or graphics."
+            else "Extract exact explicit claims and separately labeled implicit interpretations from cited product information."
+        val r=call(context,model,scope+"\n"+"""Do not treat brand names alone as claims. JSON {"claims":[{"productId":"provided id","original":"verbatim","interpretation":null,"implicit":false,"pillar":"MISLEADING_TRUTH|PSEUDOSCIENCE|UNSUPPORTED_CLAIM","source":"source label or photo:visible","capturedAt":1,"conditions":"specific applicability","canonical":"semantic claim","synonyms":[]}]}. Use the provided productId exactly.""",
             json.encodeToString(product)+"\nProductId: "+product.id,
-            if(input.kind==InputKind.PHOTO) input.value else null)
+            if(photo) input.value else null,web=!photo)
         val cited=r.citations.map{it.url}.toSet()
         val parsed = parse<ClaimsDto>(r.text)
         if (input.kind!=InputKind.PHOTO && cited.isEmpty())
