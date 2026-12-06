@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bsd.app.ui.Copy
 import bsd.core.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -50,6 +51,7 @@ class MainActivity:ComponentActivity() {
     var tab by rememberSaveable { mutableStateOf(0) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var manual by rememberSaveable { mutableStateOf(false) }
+    var signingIn by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var inputKind by rememberSaveable { mutableStateOf(InputKind.NAME.name) }
@@ -168,12 +170,24 @@ class MainActivity:ComponentActivity() {
                                 "Ebben a verzióban nincs hivatalos ChatGPT-hozzáférés."))
                             Button(onClick={
                                 scope.launch {
+                                    signingIn=true
+                                    if(BuildConfig.PLAN_PREVIEW) notice=c.t("Complete sign-in in your browser, then return to the app.",
+                                        "Fejezd be a belépést a böngészőben, majd térj vissza az appba.")
                                     try {
                                         val intent=graph.beginSignIn()
-                                        if(intent!=null) authLauncher.launch(intent) else session=graph.sessions.current()
-                                    } catch(_:Exception){notice=c.t("Sign-in unavailable.","A bejelentkezés nem elérhető.")}
+                                        if(intent!=null) authLauncher.launch(intent) else {
+                                            session=graph.sessions.current()
+                                            notice=if(session!=null) "" else c.t(
+                                                "ChatGPT access could not be verified. No paid fallback.",
+                                                "A ChatGPT-hozzáférés nem igazolható. Nem váltunk fizetős API-ra.")
+                                        }
+                                    } catch(e:CancellationException) { throw e }
+                                    catch(_:Exception){notice=c.t("Sign-in unavailable.","A bejelentkezés nem elérhető.")}
+                                    finally { signingIn=false }
                                 }
-                            },enabled=graph.canSignIn) { Text(c.t("Sign in","Bejelentkezés")) }
+                            },enabled=graph.canSignIn && !signingIn) {
+                                Text(if(BuildConfig.PLAN_PREVIEW) "Continue with ChatGPT" else c.t("Sign in","Bejelentkezés"))
+                            }
                         }
                     } else if(photo!=null) {
                         val id=photo.orEmpty()
@@ -266,6 +280,9 @@ class MainActivity:ComponentActivity() {
                     if(account!=null) OutlinedButton(onClick={scope.launch {discardPhoto();graph.signOut(account);session=null;selected=null}}){
                         Text(c.t("Sign out","Kijelentkezés"))
                     }
+                    if (BuildConfig.PLAN_PREVIEW) Text(c.t(
+                        "Preview: signing out clears this device only. Manage access in ChatGPT Settings.",
+                        "Próba: a kijelentkezés csak erről az eszközről törli a belépést. A hozzáférést a ChatGPT beállításaiban kezelheted."))
                     Text(c.t("Alternative finder: locked until acceptance of phase 1.","Alternatívakeresés: az első fázis elfogadásáig zárolva."))
                 }
             }
@@ -289,3 +306,4 @@ class MainActivity:ComponentActivity() {
         Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
     }
 }
+
