@@ -64,10 +64,12 @@ public final class PlanSdk {
             }
             var user=EasyInputMessage.builder().role(EasyInputMessage.Role.USER)
                 .content(EasyInputMessage.Content.ofResponseInputMessageContentList(content)).build();
+            // ChatGPT plan usage preview rejects max_output_tokens and max_tool_calls.
+            // Keep the stream/event and response-size guards below; do not send those fields.
             var builder=ResponseCreateParams.builder().model(model).instructions(instructions)
                 .inputOfResponse(java.util.Collections.singletonList(ResponseInputItem.ofEasyInputMessage(user)))
-                .store(false).maxOutputTokens(12000L);
-            if(web) builder.addTool(WebSearchTool.builder().type(WebSearchTool.Type.WEB_SEARCH).build()).maxToolCalls(8L);
+                .store(false);
+            if(web) builder.addTool(WebSearchTool.builder().type(WebSearchTool.Type.WEB_SEARCH).build());
             Response finalResponse=null;
             try(StreamResponse<ResponseStreamEvent> stream=client.responses().createStreaming(builder.build())) {
                 Iterator<ResponseStreamEvent> events=stream.stream().iterator();
