@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,7 +15,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bsd.app.ui.Copy
@@ -45,6 +49,8 @@ class MainActivity:ComponentActivity() {
     val jobs by jobFlow.collectAsStateWithLifecycle(initialValue=emptyList())
     var tab by rememberSaveable { mutableStateOf(0) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var inputKind by rememberSaveable { mutableStateOf(InputKind.NAME.name) }
     var photo by rememberSaveable { mutableStateOf<String?>(null) }
@@ -66,33 +72,66 @@ class MainActivity:ComponentActivity() {
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val id=captureId; captureId=null
         if(id!=null && success && graph.photos.valid(id)) {
-            photo?.let(graph.photos::delete); photo=id; inputKind=InputKind.PHOTO.name
+            photo?.let(graph.photos::delete); photo=id; inputKind=InputKind.PHOTO.name; notice=""
         } else { id?.let(graph.photos::delete); notice=c.t("No readable photo","Nem készült olvasható kép") }
     }
     val gallery=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if(uri!=null) scope.launch {
             runCatching { withContext(Dispatchers.IO){ graph.photos.import(uri) } }.onSuccess {
-                photo?.let(graph.photos::delete); photo=it; inputKind=InputKind.PHOTO.name
+                photo?.let(graph.photos::delete); photo=it; inputKind=InputKind.PHOTO.name; notice=""
             }.onFailure { notice=c.t("Image unavailable or too large","A kép nem elérhető vagy túl nagy") }
         }
     }
+    fun discardPhoto() {
+        photo?.let(graph.photos::delete); photo=null; inputKind=InputKind.NAME.name
+    }
+    fun takePhoto() {
+        runCatching { graph.photos.newCapture() }.onSuccess { (id,uri) ->
+            captureId=id
+            runCatching { camera.launch(uri) }.onFailure {
+                graph.photos.delete(id); captureId=null
+                notice=c.t("Camera unavailable","A kamera nem elérhető")
+            }
+        }.onFailure { notice=c.t("Camera unavailable","A kamera nem elérhető") }
+    }
     fun start() {
+        if(submitting) return
         val kind=InputKind.valueOf(inputKind)
         val input=ProductInput(kind,if(kind==InputKind.PHOTO) photo.orEmpty() else name.trim())
-        val chosen=model.ifBlank { session?.allowedModels?.sorted()?.firstOrNull().orEmpty() }
-        scope.launch {
-            if(graph.start(input,chosen,language)) { photo=null; name=""; selected=null; tab=1; notice="" }
-            else notice=c.t("Check input, access and active analysis.","Ellenőrizd a bemenetet, jogosultságot és az aktív vizsgálatot.")
+        if(!InputPolicy.valid(input)) {
+            notice=c.t("Enter a product name or a complete HTTPS link.","Adj meg egy terméknevet vagy teljes HTTPS-linket.")
+            return
         }
+        val chosen=model.ifBlank { session?.allowedModels?.sorted()?.firstOrNull().orEmpty() }
+        submitting=true
+        scope.launch {
+            try {
+                val id=graph.start(input,chosen,language)
+                if(id!=null) {
+                    photo=null; inputKind=InputKind.NAME.name; name=""; manual=false
+                    selected=id; tab=0; notice=""
+                } else notice=c.t("Check input, access and active analysis.","Ellenőrizd a bemenetet, jogosultságot és az aktív vizsgálatot.")
+            } finally { submitting=false }
+        }
+    }
+    BackHandler(enabled=selected!=null || (tab==0 && (manual || photo!=null))) {
+        when {
+            selected!=null -> selected=null
+            photo!=null -> discardPhoto()
+            else -> manual=false
+        }
+        notice=""
     }
     Scaffold(topBar={ TopAppBar(title={Text("BullShitDetector")}) },
         bottomBar={ NavigationBar {
             listOf(c.t("Scan","Vizsgálat"),c.t("History","Előzmények"),c.t("Settings","Beállítások")).forEachIndexed { index,label ->
-                NavigationBarItem(selected=tab==index,onClick={tab=index;selected=null},
+                NavigationBarItem(selected=tab==index,onClick={tab=index;selected=null;notice=""},
                     icon={Text(listOf("◎","▤","⚙")[index])},label={Text(label)},modifier=Modifier.testTag("tab-"+index))
             }
         } }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+        val scroll=rememberScrollState()
+        LaunchedEffect(tab,selected,manual,photo) { scroll.scrollTo(0) }
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll).padding(16.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(BuildConfig.DEMO) ElevatedCard(Modifier.fillMaxWidth()) {
                 Text(c.t("DEMO — synthetic data only. No real analysis or OpenAI access.",
@@ -100,55 +139,105 @@ class MainActivity:ComponentActivity() {
                     Modifier.padding(12.dp),color=MaterialTheme.colorScheme.error)
             }
             if(notice.isNotBlank()) Text(notice,color=MaterialTheme.colorScheme.error)
-            if(detail!=null) {
+            if(selected!=null) {
                 TextButton(onClick={selected=null}) { Text(c.t("Back","Vissza")) }
-                Report(detail,c,graph)
+                if(detail==null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Report(detail,c,graph,fromHistory=tab==1,onRecheck=if(tab==1 && detail.stage==JobStage.COMPLETE && session!=null && active==null) ({
+                        val previous=detail.input
+                        discardPhoto()
+                        inputKind=if(previous.kind==InputKind.LINK) InputKind.LINK.name else InputKind.NAME.name
+                        name=if(previous.kind!=InputKind.PHOTO) previous.value else detail.product?.let {
+                            listOf(it.brand,it.name,it.variant).joinToString(" ")
+                        }.orEmpty()
+                        selected=null; tab=0; manual=true; notice=""
+                    }) else null)
+                }
                 return@Column
             }
             when(tab) {
                 0 -> {
-                    Card(colors=CardDefaults.cardColors(containerColor=Color(0xFFDCEBE1)),shape=RoundedCornerShape(20.dp)) {
-                        Column(Modifier.padding(20.dp)) {
-                            Text(c.t("See beyond the marketing.","Láss túl a marketingen."),style=MaterialTheme.typography.headlineMedium)
-                            Text(c.t("Check claims using independent evidence.","Ellenőrizd az állításokat független bizonyítékokkal."))
-                        }
-                    }
+                    val canInput=active==null && session!=null && !submitting
                     if(session==null) {
-                        Text(c.t("Official ChatGPT access is not connected.","A hivatalos ChatGPT-hozzáférés nincs bekötve."))
-                        Button(onClick={
-                            scope.launch {
-                                try {
-                                    val intent=graph.beginSignIn()
-                                    if(intent!=null) authLauncher.launch(intent) else session=graph.sessions.current()
-                                } catch(_:Exception){notice=c.t("Sign-in unavailable.","A bejelentkezés nem elérhető.")}
-                            }
-                        },enabled=graph.canSignIn) { Text(c.t("Sign in","Bejelentkezés")) }
-                    }
-                    if(active!=null) { JobCard(active,c){selected=active.id}; Text(c.t("One active analysis at a time.","Egyszerre egy vizsgálat futhat.")) }
-                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Button(enabled=active==null && session!=null,onClick={
-                            runCatching { graph.photos.newCapture() }.onSuccess { (id,uri) ->
-                                captureId=id
-                                runCatching { camera.launch(uri) }.onFailure {
-                                    graph.photos.delete(id);captureId=null;notice=c.t("Camera unavailable","A kamera nem elérhető")
+                        SectionCard {
+                            Text(c.t("Connect ChatGPT","ChatGPT csatlakoztatása"),style=MaterialTheme.typography.headlineSmall)
+                            Text(c.t("Reports stay on this device. Live checks send the product input to OpenAI.",
+                                "A jelentések az eszközön maradnak. Éles vizsgálatnál a termékadat az OpenAI-hoz kerül."))
+                            if(!graph.canSignIn) Text(c.t("Official ChatGPT access is not available in this build.",
+                                "Ebben a verzióban nincs hivatalos ChatGPT-hozzáférés."))
+                            Button(onClick={
+                                scope.launch {
+                                    try {
+                                        val intent=graph.beginSignIn()
+                                        if(intent!=null) authLauncher.launch(intent) else session=graph.sessions.current()
+                                    } catch(_:Exception){notice=c.t("Sign-in unavailable.","A bejelentkezés nem elérhető.")}
                                 }
-                            }.onFailure { notice=c.t("Camera unavailable","A kamera nem elérhető") }
-                        },modifier=Modifier.testTag("camera")) { Text(c.t("Camera","Kamera")) }
-                        OutlinedButton(enabled=active==null && session!=null,onClick={gallery.launch("image/*")}) { Text(c.t("Photo","Fotó")) }
+                            },enabled=graph.canSignIn) { Text(c.t("Sign in","Bejelentkezés")) }
+                        }
+                    } else if(photo!=null) {
+                        val id=photo.orEmpty()
+                        val preview by produceState<Pair<Boolean,androidx.compose.ui.graphics.ImageBitmap?>>(false to null,id) {
+                            value=false to null
+                            value=true to withContext(Dispatchers.IO) {
+                                runCatching { graph.photos.preview(id).asImageBitmap() }.getOrNull()
+                            }
+                        }
+                        SectionCard {
+                            Text(c.t("Review your photo","Ellenőrizd a fotót"),style=MaterialTheme.typography.headlineMedium)
+                            val image=preview.second
+                            if(image!=null) Image(image,c.t("Selected product label","Kiválasztott termékcímke"),
+                                Modifier.fillMaxWidth().height(220.dp).testTag("photo_preview"),contentScale=ContentScale.Fit)
+                            if(preview.first && image==null) Text(c.t("This image cannot be opened. Try another photo or enter the product manually.",
+                                "Ez a kép nem nyitható meg. Próbálj másikat, vagy add meg a terméket kézzel."),
+                                color=MaterialTheme.colorScheme.error)
+                            if(!preview.first) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text(c.t("Make sure the label and size are readable.","Ellenőrizd, hogy a címke és a kiszerelés olvasható-e."))
+                        }
+                        Button(onClick=::start,enabled=canInput && preview.second!=null,modifier=Modifier.fillMaxWidth()) {
+                            Text(c.t("Use photo","Fotó használata"))
+                        }
+                        OutlinedButton(onClick=::takePhoto,enabled=canInput,modifier=Modifier.fillMaxWidth()) {
+                            Text(c.t("Retake photo","Új fotó"))
+                        }
+                        TextButton(onClick={discardPhoto();manual=true}) { Text(c.t("Use name or link instead","Inkább név vagy link")) }
+                    } else if(manual) {
+                        TextButton(onClick={manual=false;notice=""}) { Text(c.t("Back","Vissza")) }
+                        Text(c.t("Find a product","Termék keresése"),style=MaterialTheme.typography.headlineMedium)
+                        Text(c.t("Include the brand, size or variant if you know it.","Ha tudod, add meg a márkát, a kiszerelést vagy a változatot."))
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            FilterChip(inputKind==InputKind.NAME.name,{inputKind=InputKind.NAME.name;notice=""},label={Text(c.t("Name","Név"))})
+                            FilterChip(inputKind==InputKind.LINK.name,{inputKind=InputKind.LINK.name;notice=""},label={Text("URL")})
+                        }
+                        OutlinedTextField(name,{name=it;notice=""},
+                            Modifier.fillMaxWidth().testTag("product_input"),label={Text(if(inputKind==InputKind.LINK.name) "https://" else c.t("Brand, product, variant","Márka, termék, változat"))},singleLine=true)
+                        Button(onClick=::start,enabled=canInput && name.isNotBlank(),
+                            modifier=Modifier.fillMaxWidth().testTag("start_analysis")) {Text(c.t("Analyze product","Termék vizsgálata"))}
+                    } else {
+                        SectionCard {
+                            Text(c.t("PRODUCT CHECK","TERMÉKELLENŐRZÉS"),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+                            Text(c.t("What does the product promise?","Mit ígér a termék?"),style=MaterialTheme.typography.headlineMedium)
+                            Text(c.t("Photograph the label or enter the product name or link.",
+                                "Fotózd le a címkét, vagy add meg a termék nevét, linkjét."))
+                        }
+                        Button(onClick=::takePhoto,enabled=canInput,modifier=Modifier.fillMaxWidth().testTag("camera")) {
+                            Text(c.t("Photograph a product","Termék fotózása"))
+                        }
+                        FilledTonalButton(onClick={manual=true;notice=""},enabled=canInput,modifier=Modifier.fillMaxWidth()) {
+                            Text(c.t("Name or product link","Név vagy terméklink"))
+                        }
+                        TextButton(onClick={gallery.launch("image/*")},enabled=canInput) { Text(c.t("Choose a photo","Fotó kiválasztása")) }
+                        Text(c.t("Your checks","Vizsgálataid"),style=MaterialTheme.typography.titleLarge)
+                        if(jobs.isEmpty()) Text(c.t("No checks yet.","Még nincs vizsgálat."))
+                        if(active!=null) {
+                            JobCard(active,c){selected=active.id}
+                            Text(c.t("One active analysis at a time.","Egyszerre egy vizsgálat futhat."))
+                        } else jobs.firstOrNull()?.let { latest -> JobCard(latest,c){tab=1;selected=latest.id} }
                     }
-                    if(photo!=null) Text(c.t("Photo selected","Fotó kiválasztva"))
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        FilterChip(inputKind==InputKind.NAME.name,{inputKind=InputKind.NAME.name},label={Text(c.t("Name","Név"))})
-                        FilterChip(inputKind==InputKind.LINK.name,{inputKind=InputKind.LINK.name},label={Text("URL")})
-                        if(photo!=null) FilterChip(inputKind==InputKind.PHOTO.name,{inputKind=InputKind.PHOTO.name},label={Text(c.t("Photo","Fotó"))})
-                    }
-                    if(inputKind!=InputKind.PHOTO.name) OutlinedTextField(name,{name=it},
-                        Modifier.fillMaxWidth().testTag("product_input"),label={Text(if(inputKind==InputKind.LINK.name) "https://" else c.t("Brand, product, variant","Márka, termék, változat"))},singleLine=true)
-                    Button(onClick=::start,enabled=session!=null && active==null,
-                        modifier=Modifier.fillMaxWidth().testTag("start_analysis")) {Text(c.t("Analyze product","Termék vizsgálata"))}
                 }
                 1 -> {
-                    Text(c.t("Reports","Jelentések"),style=MaterialTheme.typography.headlineMedium)
+                    Text(c.t("Previous checks","Korábbi vizsgálatok"),style=MaterialTheme.typography.headlineMedium)
+                    Text(c.t("Saved reports reflect what was known at the time.","A mentett jelentések a készítéskori állapotot mutatják."))
                     if(jobs.isEmpty()) Text(c.t("No reports yet.","Még nincs jelentés."))
                     jobs.forEach { j ->
                         JobCard(j,c){selected=j.id}
@@ -171,7 +260,7 @@ class MainActivity:ComponentActivity() {
                     }
                     Text(c.t("Reports stay on this device. Live analysis sends product inputs and photos to OpenAI.",
                         "A jelentések helyben maradnak. Az éles elemzés a termékadatokat és fotókat az OpenAI-nak továbbítja."))
-                    if(account!=null) OutlinedButton(onClick={scope.launch {graph.signOut(account);session=null;selected=null}}){
+                    if(account!=null) OutlinedButton(onClick={scope.launch {discardPhoto();graph.signOut(account);session=null;selected=null}}){
                         Text(c.t("Sign out","Kijelentkezés"))
                     }
                     Text(c.t("Alternative finder: locked until acceptance of phase 1.","Alternatívakeresés: az első fázis elfogadásáig zárolva."))
@@ -188,4 +277,12 @@ class MainActivity:ComponentActivity() {
             confirmDelete=false
         }}) {Text(c.t("Delete","Törlés"))}},
         dismissButton={TextButton(onClick={confirmDelete=false}) {Text(c.t("Cancel","Mégse"))}})
+}
+
+
+@Composable private fun SectionCard(content:@Composable ColumnScope.()->Unit) {
+    Card(modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
+        shape=RoundedCornerShape(20.dp)) {
+        Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+    }
 }

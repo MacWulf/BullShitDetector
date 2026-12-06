@@ -56,6 +56,7 @@ def start():
 
 
 def submit(value, kind):
+    tap("Name or product link")
     if kind == "URL":
         tap("URL")
     tap("https://" if kind == "URL" else "Brand, product, variant")
@@ -78,16 +79,27 @@ def main():
     try:
         start()
         print("PASS install, launch, visible synthetic disclosure", flush=True)
+        wait_nodes("designed home", lambda ns: has(ns, "What does the product promise?") and has(ns, "Photograph a product"))
         for i, (kind, value) in enumerate((("Name", "Fixture%scereal"), ("URL", "https://example.org/fixture-product")), start=1):
             if i > 1:
-                tap("Scan")
+                tap("Back")
             submit(value, kind)
-            wait_nodes(kind + " report", lambda ns: has(ns, "Report ready", i) and has(ns, "3 / 3", i))
-            print(f"PASS {kind} input and complete report, 3/3 findings", flush=True)
+            wait_nodes(kind + " report", lambda ns: has(ns, "Report ready") and has(ns, "3 / 3") and has(ns, "Claims"))
+            print(f"PASS {kind} input opens report directly, 3/3 findings", flush=True)
+            if i == 1:
+                tap("50% more protein")
+                wait_nodes("claim detail", lambda ns: has(ns, "Why this verdict?"))
+                tap("Synthetic independent fixture")
+                wait_nodes("source detail", lambda ns: has(ns, "Source details") and has(ns, "Synthetic source") and not has(ns, "https://example.org/"))
+                adb("shell", "input", "keyevent", "4")
+                wait_nodes("back to claim", lambda ns: has(ns, "Why this verdict?"))
+                adb("shell", "input", "keyevent", "4")
+                wait_nodes("back to report", lambda ns: has(ns, "Report ready"))
+                print("PASS claim and separate source detail, synthetic URL suppressed", flush=True)
         adb("shell", "am", "force-stop", PACKAGE)
         start()
         tap("History")
-        wait_nodes("persistent reports", lambda ns: has(ns, "Report ready", 2) and has(ns, "3 / 3", 2))
+        wait_nodes("persistent reports", lambda ns: has(ns, "Previous checks") and has(ns, "Report ready", 2) and has(ns, "3 / 3", 2))
         print("PASS two reports persisted across a process restart", flush=True)
     finally:
         try:

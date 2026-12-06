@@ -45,13 +45,13 @@ class Graph(val context: Context) {
             .build()
         work.enqueueUniqueWork(workName(j),if(afterCurrent) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request)
     }
-    suspend fun start(input:ProductInput,model:String,language:String):Boolean {
-        val s=sessions.current() ?: return false
-        if(!s.planGranted || model !in s.allowedModels || !InputPolicy.valid(input)) return false
-        if(input.kind==InputKind.PHOTO && !photos.valid(input.value)) return false
+    suspend fun start(input:ProductInput,model:String,language:String):String? {
+        val s=sessions.current() ?: return null
+        if(!s.planGranted || model !in s.allowedModels || !InputPolicy.valid(input)) return null
+        if(input.kind==InputKind.PHOTO && !photos.valid(input.value)) return null
         val j=AnalysisJob(UUID.randomUUID().toString(),s.accountId,input,model,language,System.currentTimeMillis(),simulated=BuildConfig.DEMO)
-        if(!store.createIfIdle(j)) return false
-        enqueue(j); return true
+        if(!store.createIfIdle(j)) return null
+        enqueue(j); return j.id
     }
     suspend fun confirm(j:AnalysisJob,product:Product) {
         if(j.stage!=JobStage.CLARIFICATION || !product.valid() || product !in j.candidates) return

@@ -14,16 +14,22 @@ class PhotoStore(private val context: Context) {
         return id to FileProvider.getUriForFile(context,context.packageName+".photos",file)
     }
     fun valid(id: String): Boolean = file(id)?.let { it.isFile && it.length() in 1..MAX_SIZE } ?: false
-    fun dataUrl(id:String):String {
+    fun preview(id:String):android.graphics.Bitmap = decode(id,640)
+
+    private fun decode(id:String,maxEdge:Int):android.graphics.Bitmap {
         val image=file(id) ?: error("invalid_photo")
         require(valid(id))
         val bounds=android.graphics.BitmapFactory.Options().apply {inJustDecodeBounds=true}
         android.graphics.BitmapFactory.decodeFile(image.path,bounds)
         require(bounds.outWidth>0 && bounds.outHeight>0 && bounds.outWidth.toLong()*bounds.outHeight<=100_000_000L)
         var sample=1
-        while(bounds.outWidth/sample>2048 || bounds.outHeight/sample>2048) sample*=2
+        while(bounds.outWidth/sample>maxEdge || bounds.outHeight/sample>maxEdge) sample*=2
         val options=android.graphics.BitmapFactory.Options().apply {inSampleSize=sample;inPreferredConfig=android.graphics.Bitmap.Config.ARGB_8888}
-        val bitmap=android.graphics.BitmapFactory.decodeFile(image.path,options) ?: error("invalid_photo")
+        return android.graphics.BitmapFactory.decodeFile(image.path,options) ?: error("invalid_photo")
+    }
+
+    fun dataUrl(id:String):String {
+        val bitmap=decode(id,2048)
         try {
             val bytes=java.io.ByteArrayOutputStream()
             require(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,bytes))

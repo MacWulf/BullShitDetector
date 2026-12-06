@@ -1,9 +1,12 @@
 package bsd.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import bsd.app.ui.Copy
@@ -22,9 +25,24 @@ import kotlinx.coroutines.launch
         }
     }
 }
-@Composable internal fun Report(j:AnalysisJob,c:Copy,graph:Graph) {
+@Composable internal fun Report(j:AnalysisJob,c:Copy,graph:Graph,fromHistory:Boolean,onRecheck:(()->Unit)?) {
     val scope=rememberCoroutineScope()
-    JobCard(j,c){}
+    var selectedClaim by remember(j.id) { mutableStateOf<Finding?>(null) }
+    var selectedSource by remember(j.id) { mutableStateOf<Source?>(null) }
+    if(fromHistory && j.stage==JobStage.COMPLETE) {
+        Text(c.t("Saved report · not a fresh check","Mentett jelentés · nem friss ellenőrzés"),
+            style=MaterialTheme.typography.labelLarge)
+    }
+    Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Text(j.product?.let{listOf(it.brand,it.name,it.variant).joinToString(" ")}
+            ?: if(j.input.kind==InputKind.PHOTO) c.t("Photo","Fotó") else j.input.value,
+            style=MaterialTheme.typography.headlineSmall)
+        Text(c.stage(j.stage),style=MaterialTheme.typography.titleMedium)
+        Text("${j.findings.size} / ${j.claims.size}",style=MaterialTheme.typography.labelLarge)
+        if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
     if(j.simulated) Text(c.t("Synthetic report. Never use as purchasing evidence.","Szimulált jelentés. Vásárlási bizonyítékként nem használható."),color=MaterialTheme.colorScheme.error)
     if(j.stage==JobStage.CLARIFICATION) {
         j.candidates.forEach { p -> OutlinedButton(onClick={scope.launch{graph.confirm(j,p)}}){Text(p.brand+" "+p.name+" "+p.variant)} }
@@ -34,24 +52,74 @@ import kotlinx.coroutines.launch
         Button(onClick={scope.launch {graph.resume(j)}}){Text(c.t("Retry","Újrapróbálás"))}
     if(!j.terminal) OutlinedButton(onClick={scope.launch {graph.cancel(j)}}){Text(c.t("Cancel analysis","Vizsgálat megszakítása"))}
     Text(c.t("Absence of a flag is not proof of all claims.","A jelzés hiánya nem igazolja az összes állítást."))
+    if(j.findings.isNotEmpty()) Text(c.t("Claims","Állítások"),style=MaterialTheme.typography.titleLarge)
     j.findings.forEach { f ->
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text(c.verdict(f.verdict),color=if(f.flagged) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        Card(onClick={selectedClaim=f},modifier=Modifier.fillMaxWidth().testTag("claim_"+f.claim.id)) {
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                VerdictBadge(f,c)
                 Text(f.claim.original,style=MaterialTheme.typography.titleMedium)
-                f.claim.interpretation?.let { Text(c.t("Implied meaning: ","Sugallt jelentés: ")+it) }
-                Text(f.decisionReason)
-                Text(f.research.rationale)
-                Text(f.research.uncertainty)
-                Text(c.t("Rule: ","Szabály: ")+f.ruleVersion)
-                (f.research.evidence.map{it.source}+f.research.examined).distinctBy{it.citationId}.forEach { s ->
-                    HorizontalDivider()
-                    Text(s.title,style=MaterialTheme.typography.titleSmall)
-                    Text(s.url)
-                    Text(s.excerpt)
-                    Text(java.time.Instant.ofEpochMilli(s.retrievedAt).toString())
-                }
+                Text(f.decisionReason,style=MaterialTheme.typography.bodyMedium)
+                Text(c.t("Claim details","Állítás részletei"),color=MaterialTheme.colorScheme.primary)
             }
         }
+    }
+    if(onRecheck!=null) FilledTonalButton(onClick=onRecheck,modifier=Modifier.fillMaxWidth()) {
+        Text(c.t("Check again","Új ellenőrzés"))
+    }
+    val finding=selectedClaim
+    val source=selectedSource
+    if(finding!=null && source!=null) {
+        val evidence=finding.research.evidence.filter{it.source.citationId==source.citationId}
+        DetailDialog(c.t("Source details","Forrás részletei"),c,{selectedSource=null}) {
+            if(j.simulated) Text(c.t("Synthetic source","Szintetikus forrás"),color=MaterialTheme.colorScheme.error)
+            Text(source.title,style=MaterialTheme.typography.titleMedium)
+            if(!j.simulated) Text(source.url)
+            Text(source.excerpt)
+            if(!j.simulated) Text(java.time.Instant.ofEpochMilli(source.retrievedAt).toString())
+            evidence.forEach { item ->
+                Text(if(item.independent) c.t("Independent","Független") else c.t("Not independent","Nem független"))
+                Text(if(item.applicable) c.t("Applies to this product","Erre a termékre alkalmazható") else c.t("Does not apply to this product","Erre a termékre nem alkalmazható"))
+                if(item.conditions.isNotBlank()) Text(item.conditions)
+                if(item.uncertainty.isNotBlank()) Text(item.uncertainty)
+            }
+            if(evidence.isEmpty()) Text(c.t("Examined source; not used as evidence.","Átnézett forrás; nem szolgált bizonyítékként."))
+        }
+    } else if(finding!=null) {
+        val sources=(finding.research.evidence.map{it.source}+finding.research.examined).distinctBy{it.citationId}
+        DetailDialog(c.t("Claim details","Állítás részletei"),c,{selectedClaim=null}) {
+            VerdictBadge(finding,c)
+            Text(finding.claim.original,style=MaterialTheme.typography.titleMedium)
+            finding.claim.interpretation?.let { Text(c.t("Implied meaning: ","Sugallt jelentés: ")+it) }
+            Text(c.t("Why this verdict?","Miért ez a minősítés?"),style=MaterialTheme.typography.titleSmall)
+            Text(finding.decisionReason)
+            if(finding.research.rationale.isNotBlank()) Text(finding.research.rationale)
+            Text(c.t("Applicability and uncertainty","Alkalmazhatóság és bizonytalanság"),style=MaterialTheme.typography.titleSmall)
+            Text(finding.research.uncertainty)
+            Text(c.t("Rule: ","Szabály: ")+finding.ruleVersion)
+            Text(c.t("Sources","Források"),style=MaterialTheme.typography.titleSmall)
+            if(sources.isEmpty()) Text(c.t("No source recorded for this claim.","Ehhez az állításhoz nincs rögzített forrás."))
+            sources.forEach { item ->
+                OutlinedButton(onClick={selectedSource=item},modifier=Modifier.fillMaxWidth()) { Text(item.title) }
+            }
+        }
+    }
+}
+
+@Composable private fun DetailDialog(title:String,c:Copy,onClose:()->Unit,content:@Composable ColumnScope.()->Unit) {
+    AlertDialog(onDismissRequest=onClose,title={Text(title)},
+        text={Column(Modifier.heightIn(max=370.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement=Arrangement.spacedBy(10.dp),content=content)},
+        confirmButton={TextButton(onClick=onClose){Text(c.t("Back","Vissza"))}})
+}
+
+@Composable private fun VerdictBadge(finding:Finding,c:Copy) {
+    val tint=when(finding.verdict) {
+        Verdict.SUBSTANTIATED -> Color(0xFF23643D)
+        Verdict.MISLEADING -> Color(0xFF79500E)
+        Verdict.CONTRADICTED,Verdict.UNSUBSTANTIATED -> Color(0xFF993F30)
+        Verdict.UNVERIFIABLE,null -> Color(0xFF475D76)
+    }
+    Surface(color=tint.copy(alpha=0.1f),contentColor=tint,shape=MaterialTheme.shapes.small) {
+        Text(c.verdict(finding.verdict),Modifier.padding(horizontal=10.dp,vertical=5.dp),style=MaterialTheme.typography.labelLarge)
     }
 }
