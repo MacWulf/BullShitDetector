@@ -54,6 +54,16 @@ jobs:
       - name: Test release variant compilation separately
         if: ${{ !cancelled() }}
         run: gradle :provider-openai:compileKotlin :sdk-openai:compileJava :app:assembleRelease --no-daemon
+      - name: Compile and test BSD app with Token Sharing
+        if: ${{ !cancelled() && startsWith(github.head_ref, 'poc/bsd-2-') }}
+        run: gradle :app:testPlanPreviewUnitTest :app:lintPlanPreview :app:assemblePlanPreview --no-daemon
+      - name: Upload private BSD Token Sharing build
+        if: ${{ success() && startsWith(github.head_ref, 'poc/bsd-2-') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: bsd-plan-preview-apk
+          path: app/build/outputs/apk/planPreview/*.apk
+          if-no-files-found: error
   demo-smoke:
     needs: build
     if: ${{ !cancelled() && needs.build.outputs.demo-artifact != '' }}
@@ -95,3 +105,4 @@ jobs:
           name: demo-smoke-evidence
           path: smoke-evidence/
           if-no-files-found: ignore
+
