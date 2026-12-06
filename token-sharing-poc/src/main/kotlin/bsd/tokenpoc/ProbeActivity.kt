@@ -205,11 +205,21 @@ class ProbeActivity : Activity() {
                 .setRedirectUri(redirect)
                 .setAuthorizationCode(result.code)
                 .setCodeVerifier(verifier)
+                // AppAuth verifies the ID-token nonce against the original authorization attempt.
+                .setNonce(nonce)
                 .setAdditionalParameters(mapOf("resource" to RESOURCE))
                 .build()
             val token = suspendCancellableCoroutine<TokenResponse?> { k ->
-                oauth.performTokenRequest(exchange) { response,_ -> if (k.isActive) k.resume(response) }
-            } ?: throw ProbeError("OpenAI did not complete the code exchange. No AI request sent.")
+                oauth.performTokenRequest(exchange) { response, failure ->
+                    if (k.isActive) {
+                        if (response != null) k.resume(response)
+                        else k.resumeWith(Result.failure(ProbeError(
+                            "ChatGPT code exchange did not complete (AppAuth " +
+                                (failure?.type ?: 0) + "/" + (failure?.code ?: 0) +
+                                "). No AI request sent.")))
+                    }
+                }
+            } ?: throw ProbeError("No token response. No AI request sent.")
             val scopes = token.scope.orEmpty().split(' ').toSet()
             if (!scopes.containsAll(setOf("resource.invoke","chatgpt.tokens.use.direct")))
                 throw ProbeError("ChatGPT plan permission was not granted. No AI request sent.")

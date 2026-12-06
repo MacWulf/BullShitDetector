@@ -3,7 +3,7 @@
     <application android:allowBackup="false" android:usesCleartextTraffic="false"
         android:label="BSD Token Sharing probe" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name="net.openid.appauth.RedirectUriReceiverActivity" tools:node="remove"/>
-        <activity android:name=".ProbeActivity" android:exported="true">
+        <activity android:name=".ProbeActivity" android:launchMode="singleTop" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
     </application>
