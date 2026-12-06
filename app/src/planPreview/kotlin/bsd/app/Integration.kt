@@ -19,7 +19,8 @@ internal class BuildProviders(context: Context, photos: PhotoStore) {
                 Session(grant.accountId, true, grant.models)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: ProviderFailure) {
+            } catch (e: ProviderFailure) {
+                Diagnostics.failure(e.kind, e.message)
                 null
             }
         }

@@ -44,7 +44,13 @@ class MainActivity:ComponentActivity() {
     val c=Copy()
     val scope=rememberCoroutineScope()
     var session by remember { mutableStateOf<Session?>(null) }
-    LaunchedEffect(Unit) { session=graph.sessions.current() }
+    LaunchedEffect(Unit) {
+        try {
+            session=withContext(Dispatchers.IO) { graph.sessions.current() }
+            if (session==null) Diagnostics.record(DiagnosticEvent.SESSION_MISSING)
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { Diagnostics.record(DiagnosticEvent.STARTUP_FAILED) }
+    }
     val account=session?.accountId
     val jobFlow=remember(account) { if(account==null) flowOf(emptyList<AnalysisJob>()) else graph.store.observe(account) }
     val jobs by jobFlow.collectAsStateWithLifecycle(initialValue=emptyList())
@@ -60,6 +66,20 @@ class MainActivity:ComponentActivity() {
     var language by rememberSaveable { mutableStateOf(graph.settings.getString("language","en") ?: "en") }
     var model by rememberSaveable { mutableStateOf(graph.settings.getString("model","") ?: "") }
     var notice by remember { mutableStateOf("") }
+    var diagnosticDetail by remember { mutableStateOf(graph.diagnostics.detailed) }
+    var diagnosticNotice by remember { mutableStateOf("") }
+    var confirmDiagnosticClear by remember { mutableStateOf(false) }
+    val exportDiagnostics = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) scope.launch {
+            val saved = try { withContext(Dispatchers.IO) { graph.diagnostics.export(uri) } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { false }
+            diagnosticNotice = if (saved) c.t("Diagnostic report saved.", "A diagnosztikai jelentés mentve.")
+                else c.t("Diagnostic report could not be saved.", "A diagnosztikai jelentés nem menthető.")
+        }
+    }
     var confirmDelete by remember { mutableStateOf(false) }
     var removeId by remember { mutableStateOf<String?>(null) }
     val active=jobs.firstOrNull { !it.terminal }
@@ -67,8 +87,13 @@ class MainActivity:ComponentActivity() {
     val authLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         scope.launch {
             try { graph.completeSignIn(result.data); session=graph.sessions.current()
+                Diagnostics.record(if(session==null) DiagnosticEvent.SIGN_IN_FAILED else DiagnosticEvent.SIGN_IN_OK)
                 if(session==null) notice=c.t("Plan access not granted.","Az előfizetéshez tartozó hozzáférés nincs engedélyezve.")
-            } catch(_:Exception){notice=c.t("Sign-in failed.","A bejelentkezés sikertelen.")}
+            } catch(e:CancellationException){throw e}
+              catch(_:Exception){
+                Diagnostics.record(DiagnosticEvent.SIGN_IN_FAILED)
+                notice=c.t("Sign-in failed.","A bejelentkezés sikertelen.")
+            }
         }
     }
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
@@ -81,7 +106,11 @@ class MainActivity:ComponentActivity() {
         if(uri!=null) scope.launch {
             runCatching { withContext(Dispatchers.IO){ graph.photos.import(uri) } }.onSuccess {
                 photo?.let(graph.photos::delete); photo=it; inputKind=InputKind.PHOTO.name; notice=""
-            }.onFailure { notice=c.t("Image unavailable or too large","A kép nem elérhető vagy túl nagy") }
+            }.onFailure {
+                if(it is CancellationException) throw it
+                Diagnostics.record(DiagnosticEvent.IMPORT_FAILED)
+                notice=c.t("Image unavailable or too large","A kép nem elérhető vagy túl nagy")
+            }
         }
     }
     fun discardPhoto() {
@@ -92,15 +121,16 @@ class MainActivity:ComponentActivity() {
             captureId=id
             runCatching { camera.launch(uri) }.onFailure {
                 graph.photos.delete(id); captureId=null
-                notice=c.t("Camera unavailable","A kamera nem elérhető")
+                Diagnostics.record(DiagnosticEvent.CAMERA_FAILED); notice=c.t("Camera unavailable","A kamera nem elérhető")
             }
-        }.onFailure { notice=c.t("Camera unavailable","A kamera nem elérhető") }
+        }.onFailure { Diagnostics.record(DiagnosticEvent.CAMERA_FAILED); notice=c.t("Camera unavailable","A kamera nem elérhető") }
     }
     fun start() {
         if(submitting) return
         val kind=InputKind.valueOf(inputKind)
         val input=ProductInput(kind,if(kind==InputKind.PHOTO) photo.orEmpty() else name.trim())
         if(!InputPolicy.valid(input)) {
+            Diagnostics.record(DiagnosticEvent.INPUT_REJECTED)
             notice=c.t("Enter a product name or a complete HTTPS link.","Adj meg egy terméknevet vagy teljes HTTPS-linket.")
             return
         }
@@ -171,18 +201,23 @@ class MainActivity:ComponentActivity() {
                             Button(onClick={
                                 scope.launch {
                                     signingIn=true
+                                    Diagnostics.record(DiagnosticEvent.SIGN_IN_STARTED)
                                     if(BuildConfig.PLAN_PREVIEW) notice=c.t("Complete sign-in in your browser, then return to the app.",
                                         "Fejezd be a belépést a böngészőben, majd térj vissza az appba.")
                                     try {
                                         val intent=graph.beginSignIn()
                                         if(intent!=null) authLauncher.launch(intent) else {
                                             session=graph.sessions.current()
+                                            Diagnostics.record(if(session==null) DiagnosticEvent.SIGN_IN_FAILED else DiagnosticEvent.SIGN_IN_OK)
                                             notice=if(session!=null) "" else c.t(
                                                 "ChatGPT access could not be verified. No paid fallback.",
                                                 "A ChatGPT-hozzáférés nem igazolható. Nem váltunk fizetős API-ra.")
                                         }
                                     } catch(e:CancellationException) { throw e }
-                                    catch(_:Exception){notice=c.t("Sign-in unavailable.","A bejelentkezés nem elérhető.")}
+                                    catch(_:Exception){
+                                        Diagnostics.record(DiagnosticEvent.SIGN_IN_FAILED)
+                                        notice=c.t("Sign-in unavailable.","A bejelentkezés nem elérhető.")
+                                    }
                                     finally { signingIn=false }
                                 }
                             },enabled=graph.canSignIn && !signingIn) {
@@ -283,11 +318,37 @@ class MainActivity:ComponentActivity() {
                     if (BuildConfig.PLAN_PREVIEW) Text(c.t(
                         "Preview: signing out clears this device only. Manage access in ChatGPT Settings.",
                         "Próba: a kijelentkezés csak erről az eszközről törli a belépést. A hozzáférést a ChatGPT beállításaiban kezelheted."))
+                    Text(c.t("Diagnostics","Diagnosztika"),style=MaterialTheme.typography.titleLarge)
+                    Text(c.t("The last 128 events from up to 7 days stay on the device. Nothing is sent automatically.",
+                        "Legfeljebb 128 esemény marad helyben, maximum 7 napig. Az app nem küldi el automatikusan."))
+                    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Switch(checked=diagnosticDetail,onCheckedChange={
+                            graph.diagnostics.setDetailed(it); diagnosticDetail=it
+                        })
+                        Text(c.t("Detailed events","Részletes események"))
+                    }
+                    OutlinedButton(onClick={
+                        try { exportDiagnostics.launch("bsd-diagnostics.txt") }
+                        catch (_: Exception) {
+                            diagnosticNotice=c.t("Document picker unavailable.","A dokumentumválasztó nem elérhető.")
+                        }
+                    }) { Text(c.t("Export diagnostics","Napló exportálása")) }
+                    TextButton(onClick={confirmDiagnosticClear=true}) { Text(c.t("Clear diagnostics","Napló törlése")) }
+                    if(diagnosticNotice.isNotBlank()) Text(diagnosticNotice)
                     Text(c.t("Alternative finder: locked until acceptance of phase 1.","Alternatívakeresés: az első fázis elfogadásáig zárolva."))
                 }
             }
         }
     }
+    if(confirmDiagnosticClear) AlertDialog(onDismissRequest={confirmDiagnosticClear=false},
+        title={Text(c.t("Clear local diagnostics?","Törlöd a helyi diagnosztikai naplót?"))},
+        text={Text(c.t("Previously exported copies are not removed.","A korábban exportált példányok nem törlődnek."))},
+        confirmButton={TextButton(onClick={
+            confirmDiagnosticClear=false
+            graph.diagnostics.clear()
+            diagnosticNotice=c.t("Local diagnostics cleared.","A helyi napló törölve.")
+        }){Text(c.t("Clear","Törlés"))}},
+        dismissButton={TextButton(onClick={confirmDiagnosticClear=false}) {Text(c.t("Cancel","Mégse"))}})
     if(confirmDelete) AlertDialog(onDismissRequest={confirmDelete=false},title={Text(c.t("Delete permanently?","Véglegesen törlöd?"))},
         confirmButton={TextButton(onClick={scope.launch {
             if(account!=null) {

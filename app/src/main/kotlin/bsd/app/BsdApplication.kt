@@ -14,16 +14,23 @@ class BsdApplication : Application() {
         private set
     override fun onCreate() {
         super.onCreate()
-        graph=Graph(this)
+        val diagnostics = DeviceDiagnostics(this)
+        Diagnostics.install(diagnostics::record)
+        runCatching { diagnostics.captureUnhandled() }
+        Diagnostics.record(DiagnosticEvent.APP_STARTED)
+        graph=Graph(this, diagnostics)
         graph.scope.launch {
-            val account=graph.sessions.current()?.accountId ?: return@launch
-            graph.store.observe(account).first().filter {
-                it.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING,JobStage.PAUSED_NETWORK)
-            }.forEach { graph.enqueue(it) }
+            try {
+                val account=graph.sessions.current()?.accountId ?: return@launch
+                graph.store.observe(account).first().filter {
+                    it.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING,JobStage.PAUSED_NETWORK)
+                }.forEach { graph.enqueue(it) }
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { Diagnostics.record(DiagnosticEvent.STARTUP_FAILED) }
         }
     }
 }
-class Graph(val context: Context) {
+class Graph(val context: Context, val diagnostics: DeviceDiagnostics = DeviceDiagnostics(context)) {
     val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private val db=database(context)
     val store=RoomJobStore(db)
@@ -44,6 +51,7 @@ class Graph(val context: Context) {
             .setConstraints(Constraints.Builder().setRequiredNetworkType(if(j.simulated) NetworkType.NOT_REQUIRED else NetworkType.CONNECTED).build())
             .build()
         work.enqueueUniqueWork(workName(j),if(afterCurrent) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request)
+        Diagnostics.record(DiagnosticEvent.JOB_QUEUED)
     }
     suspend fun start(input:ProductInput,model:String,language:String):String? {
         val s=sessions.current() ?: return null
@@ -68,6 +76,7 @@ class Graph(val context: Context) {
         if(!current.terminal) {
             if(!store.replace(current,current.copy(stage=JobStage.CANCELLED))) return
             work.cancelUniqueWork(workName(current))
+            Diagnostics.record(DiagnosticEvent.CANCELLED)
             if(current.input.kind==InputKind.PHOTO) photos.delete(current.input.value)
         }
     }
@@ -83,6 +92,8 @@ class Graph(val context: Context) {
     suspend fun signOut(account:String) {
         store.observe(account).first().filterNot { it.terminal }.forEach { cancel(it) }
         sessions.signOut()
+        runCatching { diagnostics.clear() }
+        Diagnostics.record(DiagnosticEvent.SIGN_OUT)
     }
 }
 class AnalysisWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
@@ -90,9 +101,18 @@ class AnalysisWorker(context:Context,params:WorkerParameters):CoroutineWorker(co
         val account=inputData.getString("account") ?: return Result.failure()
         val id=inputData.getString("id") ?: return Result.failure()
         val graph=(applicationContext as BsdApplication).graph
-        graph.analyzer(account).execute(account,id)
-        val job=graph.store.get(account,id) ?: return Result.success()
-        if(job.input.kind==InputKind.PHOTO && (job.terminal || job.claims.isNotEmpty())) graph.photos.delete(job.input.value)
-        return if(job.stage==JobStage.PAUSED_NETWORK && runAttemptCount<3) Result.retry() else Result.success()
+        Diagnostics.record(DiagnosticEvent.WORK_STARTED, runAttemptCount)
+        return try {
+            graph.analyzer(account).execute(account,id)
+            val job=graph.store.get(account,id) ?: return Result.success()
+            if(job.input.kind==InputKind.PHOTO && (job.terminal || job.claims.isNotEmpty())) graph.photos.delete(job.input.value)
+            if(job.stage==JobStage.PAUSED_NETWORK && runAttemptCount<3) Result.retry() else Result.success()
+        } catch (e: CancellationException) {
+            Diagnostics.record(DiagnosticEvent.WORK_CANCELLED)
+            throw e
+        } catch (_: Exception) {
+            Diagnostics.record(DiagnosticEvent.WORK_FAILED)
+            Result.failure()
+        }
     }
 }

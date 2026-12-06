@@ -13,6 +13,13 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
         suspend fun save(next: AnalysisJob) {
             currentCoroutineContext().ensureActive()
             if (!store.replace(job, next)) throw CancellationException("job_changed")
+            if (next.stage != job.stage) when (next.stage) {
+                JobStage.IDENTIFYING -> Diagnostics.record(DiagnosticEvent.IDENTIFYING)
+                JobStage.CLARIFICATION -> Diagnostics.record(DiagnosticEvent.CLARIFICATION)
+                JobStage.RESEARCHING -> Diagnostics.record(DiagnosticEvent.RESEARCHING)
+                JobStage.COMPLETE -> Diagnostics.record(DiagnosticEvent.COMPLETE, next.findings.size)
+                else -> Unit
+            }
             job = next
         }
         suspend fun checkSession() {
@@ -59,6 +66,7 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
             save(job.copy(stage=JobStage.COMPLETE, message=if (job.findings.any { it.verdict == null }) "partial" else null))
         } catch (e: CancellationException) { throw e }
         catch (e: ProviderFailure) {
+            Diagnostics.failure(e.kind, e.message)
             val state = when(e.kind) {
                 FailureKind.AUTH, FailureKind.UNAVAILABLE -> JobStage.PAUSED_AUTH
                 FailureKind.QUOTA -> JobStage.PAUSED_QUOTA
@@ -67,6 +75,7 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
             }
             save(job.copy(stage=state, message=e.message))
         } catch (_: Exception) {
+            Diagnostics.record(DiagnosticEvent.UNEXPECTED_FAILURE)
             save(job.copy(stage=JobStage.FAILED, message="unexpected_error"))
         }
     }

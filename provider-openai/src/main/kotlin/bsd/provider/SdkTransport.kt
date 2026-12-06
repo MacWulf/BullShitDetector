@@ -31,6 +31,7 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
             json.decodeFromString<Catalog>(sdk.models(c.accessToken)).models
                 .filter {it.visibility=="list" && it.slug.isNotBlank() && it.display_name.isNotBlank()}
                 .associate {it.slug to it.display_name}
+                .also { Diagnostics.record(DiagnosticEvent.CATALOG_LOADED, it.size) }
         }
     }
     override suspend fun grant(accountId:String):PlanGrant? {
@@ -43,6 +44,8 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
         // Actual account model list is checked before each inference by the application adapter.
         return providerCall {
             val result=sdk.complete(c.accessToken,model,instructions,data,photoId?.let(photoData),web)
+            if (web) Diagnostics.record(DiagnosticEvent.WEB_EVIDENCE,
+                result.completedSearchEvents, result.completedFinalSearches, result.citations.size)
             CompletedResponse(result.text,result.citations.map{RetrievedCitation(it.key,it.value)}.toSet(),true,result.usedWeb)
         }
     }

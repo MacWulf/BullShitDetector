@@ -27,8 +27,8 @@ android {
     buildTypes {
         debug { applicationIdSuffix = ".demo"; versionNameSuffix = "-demo"; buildConfigField("boolean", "DEMO", "true") }
         create("planPreview") {
-            applicationIdSuffix = ".plansearchfix"
-            versionNameSuffix = "-plan-search-fix"
+            applicationIdSuffix = ".planlog"
+            versionNameSuffix = "-plan-log"
             buildConfigField("boolean", "PLAN_PREVIEW", "true")
             manifestPlaceholders["appAuthRedirectScheme"] = "bsd-planpreview-disabled"
             signingConfig = signingConfigs.getByName("debug")

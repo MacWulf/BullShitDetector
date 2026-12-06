@@ -3,6 +3,8 @@ package bsd.app
 import android.content.Context
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
+import bsd.core.DiagnosticEvent
+import bsd.core.Diagnostics
 import bsd.provider.OAuthCredentialPort
 import bsd.provider.PlanCredentials
 import com.nimbusds.jose.JWSAlgorithm
@@ -85,7 +87,14 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
                 intent.intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 intent.launchUrl(context, request.toUri())
             }
-            val callback = response.await() as? Callback.Accepted ?: return saved ?: JSONObject()
+            val callback = (try { response.await() } catch (e: TimeoutCancellationException) {
+                Diagnostics.record(DiagnosticEvent.CALLBACK_MISSING)
+                throw e
+            }) as? Callback.Accepted ?: run {
+                Diagnostics.record(DiagnosticEvent.CALLBACK_MISSING)
+                return saved ?: JSONObject()
+            }
+            Diagnostics.record(DiagnosticEvent.CALLBACK_ACCEPTED)
             // Keep the issued ID even if the code exchange fails; do not make duplicate grants.
             val issued = saved ?: JSONObject().put("client", callback.clientId)
             if (saved == null) persist(issued)
@@ -94,12 +103,15 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
                 .setAuthorizationCode(callback.code).setRedirectUri(redirect)
                 .setCodeVerifier(verifier).setNonce(nonce)
                 .setAdditionalParameters(mapOf("resource" to RESOURCE)).build()
+            Diagnostics.record(DiagnosticEvent.EXCHANGE_STARTED)
             val (token, _) = send(exchange)
+            if (token == null) Diagnostics.record(DiagnosticEvent.EXCHANGE_FAILED)
             requireNotNull(token)
             val id = requireNotNull(token.idToken)
             val sub = subject(id, callback.clientId, nonce)
             require(!issued.has("subject") || issued.getString("subject") == sub)
             return accept(issued.put("subject", sub), token, initial = true)
+                .also { Diagnostics.record(DiagnosticEvent.EXCHANGE_OK) }
         } finally {
             response.cancel()
             withContext(NonCancellable + Dispatchers.IO) { runCatching { listener.shutdown() } }
@@ -146,14 +158,17 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
                 val refresh = saved.optString("refresh").takeIf { it.isNotBlank() } ?: return@withLock null
                 val request = TokenRequest.Builder(config, client).setGrantType(GrantTypeValues.REFRESH_TOKEN)
                     .setRefreshToken(refresh).setAdditionalParameters(mapOf("resource" to RESOURCE)).build()
+                Diagnostics.record(DiagnosticEvent.REFRESH_STARTED)
                 val (response, failure) = send(request)
                 if (response == null) {
+                    Diagnostics.record(DiagnosticEvent.REFRESH_FAILED)
                     if (isTerminalRefresh(failure)) persist(mappingOnly(saved))
                     return@withLock null
                 }
                 // Validate any new signed identity; retain the previously verified mapping otherwise.
                 if (response.idToken != null) require(subject(response.idToken!!, client, null) == sub)
                 persist(accept(saved, response, initial = false))
+                Diagnostics.record(DiagnosticEvent.REFRESH_OK)
             }
             val grants = scopes(saved)
             if (!eligible(grants)) return@withLock null
@@ -162,10 +177,12 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
                 .joinToString("") { "%02x".format(it) }
             PlanCredentials(account, client, grants, access)
         } catch (_: TimeoutCancellationException) {
+            Diagnostics.record(DiagnosticEvent.REFRESH_FAILED)
             null
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            Diagnostics.record(DiagnosticEvent.REFRESH_FAILED)
             null
         }
     }

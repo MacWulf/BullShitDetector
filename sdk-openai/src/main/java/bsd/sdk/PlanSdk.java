@@ -22,8 +22,13 @@ public final class PlanSdk {
         public final String text;
         public final Map<String,String> citations;
         public final boolean usedWeb;
-        public Result(String text, Map<String,String> citations, boolean usedWeb) {
-            this.text=text; this.citations=citations; this.usedWeb=usedWeb;
+        public final int completedSearchEvents;
+        public final int completedFinalSearches;
+        public Result(String text, Map<String,String> citations, int completedSearchEvents, int completedFinalSearches) {
+            this.text=text; this.citations=citations;
+            this.completedSearchEvents=completedSearchEvents;
+            this.completedFinalSearches=completedFinalSearches;
+            this.usedWeb=completedSearchEvents>0 || completedFinalSearches>0;
         }
     }
     public static final class Failed extends RuntimeException {
@@ -77,35 +82,41 @@ public final class PlanSdk {
                 .inputOfResponse(java.util.Collections.singletonList(ResponseInputItem.ofEasyInputMessage(user)))
                 .store(false);
             setWebSearch(builder, web);
-            Response finalResponse=null;
             try(StreamResponse<ResponseStreamEvent> stream=client.responses().createStreaming(builder.build())) {
-                Iterator<ResponseStreamEvent> events=stream.stream().iterator();
-                long count=0;
-                while(events.hasNext()) {
-                    if(Thread.currentThread().isInterrupted()) throw new Failed("cancelled");
-                    if(++count>250000) throw new Failed("stream_limit");
-                    var event=events.next();
-                    if(event.failed().isPresent()) {
-                        var error=event.failed().get().response().error();
-                        throw new Failed(error.map(e->e.code().toString()).orElse("response_failed"));
-                    }
-                    if(event.incomplete().isPresent() || event.error().isPresent()) throw new Failed("incomplete_response");
-                    if(event.completed().isPresent()) finalResponse=event.completed().get().response();
-                }
+                return readResult(stream.stream().iterator());
             }
-            if(finalResponse==null) throw new Failed("stream_not_completed");
-            StringBuilder output=new StringBuilder(); Map<String,String> citations=new LinkedHashMap<>();
-            boolean usedWeb=false;
-            for(var item:finalResponse.output()) {
-                if(item.webSearchCall().filter(call ->
-                    ResponseFunctionWebSearch.Status.COMPLETED.equals(call.status())).isPresent()) usedWeb=true;
-                item.message().ifPresent(message->message.content().forEach(part->part.outputText().ifPresent(t->{
-                    output.append(t.text());
-                    for(var annotation:t.annotations()) annotation.urlCitation().ifPresent(c->citations.put(c.url(),c.title()));
-                })));
-                if(output.length()>500_000) throw new Failed("output_limit");
-            }
-            return new Result(output.toString(),citations,usedWeb);
         } finally { client.close(); }
+    }
+
+    // Same typed stream reader used by production and sanitized fixture tests.
+    static Result readResult(Iterator<ResponseStreamEvent> events) {
+        Response finalResponse=null;
+        int streamSearches=0;
+        long count=0;
+        while(events.hasNext()) {
+            if(Thread.currentThread().isInterrupted()) throw new Failed("cancelled");
+            if(++count>250000) throw new Failed("stream_limit");
+            var event=events.next();
+            if (event.webSearchCallCompleted().isPresent()) streamSearches++;
+            if(event.failed().isPresent()) {
+                var error=event.failed().get().response().error();
+                throw new Failed(error.map(e->e.code().toString()).orElse("response_failed"));
+            }
+            if(event.incomplete().isPresent() || event.error().isPresent()) throw new Failed("incomplete_response");
+            if(event.completed().isPresent()) finalResponse=event.completed().get().response();
+        }
+        if(finalResponse==null) throw new Failed("stream_not_completed");
+        StringBuilder output=new StringBuilder(); Map<String,String> citations=new LinkedHashMap<>();
+        int finalSearches=0;
+        for(var item:finalResponse.output()) {
+            if(item.webSearchCall().filter(call ->
+                ResponseFunctionWebSearch.Status.COMPLETED.equals(call.status())).isPresent()) finalSearches++;
+            item.message().ifPresent(message->message.content().forEach(part->part.outputText().ifPresent(t->{
+                output.append(t.text());
+                for(var annotation:t.annotations()) annotation.urlCitation().ifPresent(c->citations.put(c.url(),c.title()));
+            })));
+            if(output.length()>500_000) throw new Failed("output_limit");
+        }
+        return new Result(output.toString(),citations,streamSearches,finalSearches);
     }
 }
