@@ -177,11 +177,14 @@ class MainActivity:ComponentActivity() {
                         }
                     } else if(photo!=null) {
                         val id=photo.orEmpty()
-                        val preview by produceState<Pair<Boolean,androidx.compose.ui.graphics.ImageBitmap?>>(false to null,id) {
-                            value=false to null
-                            value=true to withContext(Dispatchers.IO) {
+                        var preview by remember(id) {
+                            mutableStateOf<Pair<Boolean,androidx.compose.ui.graphics.ImageBitmap?>>(false to null)
+                        }
+                        LaunchedEffect(id) {
+                            val image=withContext(Dispatchers.IO) {
                                 runCatching { graph.photos.preview(id).asImageBitmap() }.getOrNull()
                             }
+                            preview=true to image
                         }
                         SectionCard {
                             Text(c.t("Review your photo","Ellenőrizd a fotót"),style=MaterialTheme.typography.headlineMedium)
