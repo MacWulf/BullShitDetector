@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application android:label="BullShitDetector • Plan Diagnostics" tools:replace="android:label">
+    <application android:label="BullShitDetector • Plan Search Test" tools:replace="android:label">
         <!-- OAuth returns through the loopback listener, not an exported app activity. -->
         <activity android:name="net.openid.appauth.RedirectUriReceiverActivity" tools:node="remove"/>
         <activity android:name=".MainActivity" android:launchMode="singleTop"/>
