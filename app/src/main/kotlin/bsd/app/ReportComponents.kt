@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
             ?: if(j.input.kind==InputKind.PHOTO) c.t("Photo","Fotó") else j.input.value,
             style=MaterialTheme.typography.headlineSmall)
         Text(c.stage(j.stage),style=MaterialTheme.typography.titleMedium)
+        c.problem(j)?.let { Text(it,style=MaterialTheme.typography.bodyMedium) }
         Text("${j.findings.size} / ${j.claims.size}",style=MaterialTheme.typography.labelLarge)
         if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
