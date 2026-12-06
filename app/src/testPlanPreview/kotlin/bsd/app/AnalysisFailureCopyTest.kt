@@ -14,6 +14,7 @@ class AnalysisFailureCopyTest {
     }
     @Test fun neverShowsArbitraryProviderTextOrDiagnosticsForSuccessfulJobs() {
         assertNull(Copy(false).problem(job.copy(message="unrecognized remote failure body")))
-        assertNull(Copy(false).problem(job.copy(stage=JobStage.COMPLETE,message="missing_web_search")))
+        val completedCopy=Copy(false).problem(job.copy(stage=JobStage.COMPLETE,message="missing_web_search"))
+        assertFalse(completedCopy.orEmpty().contains("missing_web_search"))
     }
 }

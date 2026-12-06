@@ -12,3 +12,12 @@ Compatibility: Existing Android API 29 minimum, Compose BOM 2024.12.01 and nativ
 Cost: No new services or commercial dependencies.
 Rationale: Native components preserve platform behavior while aligning the main user flows with the approved prototype.
 Approval: Owner approved application of the design with necessary minimal, non-pixel-exact adaptations. Phase 1 remains single-product.
+
+### Follow-up: preview polish
+
+Reused Material 3 OutlinedCard, Surface, NavigationBar and AlertDialog, AndroidX
+edge-to-edge system bar styles, and the existing Copy class and AnalysisJob
+state. Custom rendering/animation and a WebView are unnecessary. No new
+dependencies or permissions. Business decisions, evidence and persistence
+are unchanged. Coverage: ReportPresentationTest exercises partial/empty/ready
+and interrupted states, both copy languages and unknown-code suppression.

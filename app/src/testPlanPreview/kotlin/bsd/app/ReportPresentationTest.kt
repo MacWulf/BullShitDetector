@@ -1,0 +1,48 @@
+package bsd.app
+
+import bsd.app.ui.Copy
+import bsd.app.ui.ReportCompletion
+import bsd.core.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReportPresentationTest {
+    private val en=Copy(false)
+    private val hu=Copy(true)
+    private val claim=Claim("product", "Sample claim", null, false, Pillar.UNSUPPORTED_CLAIM,
+        "package", 1, "same variant", "sample claim")
+    private val finding=Finding(claim, null, Research(emptyList(),emptyList(),Closure.OPEN,
+        "Research rationale","Uncertain"), "test-rule", 2, decisionReason="research_not_closed")
+    private val job=AnalysisJob("job","account",ProductInput(InputKind.NAME,"Sample"),
+        "fixture","en",1,stage=JobStage.COMPLETE,claims=listOf(claim),findings=listOf(finding))
+
+    @Test fun unresolvedAndLegacyReportsAreNotLabeledReady() {
+        assertEquals(ReportCompletion.PARTIAL,en.reportCompletion(job))
+        assertEquals("Partial report",en.jobStatus(job))
+        assertEquals("Részleges jelentés",hu.jobStatus(job.copy(message="partial")))
+        assertTrue(en.problem(job)!!.contains("No verdict was issued"))
+        assertEquals(ReportCompletion.PARTIAL,en.reportCompletion(job.copy(findings=emptyList())))
+        assertEquals("1 of 1 claims reviewed",en.progress(job))
+    }
+
+    @Test fun noClaimsIsNotACompletedVerificationOrProgressCount() {
+        val noClaims=job.copy(claims=emptyList(),findings=emptyList(),message="no_checkable_claims")
+        assertEquals("No checkable claims",en.jobStatus(noClaims))
+        assertEquals("Nincs ellenőrizhető állítás",hu.jobStatus(noClaims))
+        assertNull(en.progress(noClaims))
+    }
+
+    @Test fun resolvedReportKeepsReadyButPausedAndCancelledDoNot() {
+        val finished=job.copy(findings=listOf(finding.copy(verdict=Verdict.UNVERIFIABLE)))
+        assertEquals("Report ready",en.jobStatus(finished))
+        assertNull(en.problem(finished))
+        assertEquals("Network interrupted",en.jobStatus(finished.copy(stage=JobStage.PAUSED_NETWORK,message="partial")))
+        assertEquals("Cancelled",en.jobStatus(finished.copy(stage=JobStage.CANCELLED)))
+    }
+
+    @Test fun decisionTextIsLocalizedAndWhitelisted() {
+        assertEquals("Not enough verified evidence for a verdict.",en.decision("insufficient_validated_evidence"))
+        assertEquals("A kutatás nem jutott következtetésre.",hu.decision("research_not_closed"))
+        assertNull(en.decision("arbitrary_provider_response"))
+    }
+}

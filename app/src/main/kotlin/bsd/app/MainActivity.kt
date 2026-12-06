@@ -2,6 +2,8 @@ package bsd.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,10 +42,14 @@ import kotlinx.coroutines.withContext
 
 private val colors=lightColorScheme(primary=Color(0xFF145C50),onPrimary=Color.White,
     background=Color(0xFFF4F4ED),surface=Color(0xFFFFFEFA),onSurface=Color(0xFF172B2B),
-    secondaryContainer=Color(0xFFDCEBE1),error=Color(0xFF993F30))
+    onBackground=Color(0xFF172B2B),onSurfaceVariant=Color(0xFF526662),
+    secondaryContainer=Color(0xFFDCEBE1),onSecondaryContainer=Color(0xFF172B2B),
+    outlineVariant=Color(0xFFDCE2D9), error=Color(0xFF993F30))
 class MainActivity:ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(statusBarStyle=SystemBarStyle.light(android.graphics.Color.TRANSPARENT,0xFF172B2B.toInt()),
+            navigationBarStyle=SystemBarStyle.light(android.graphics.Color.TRANSPARENT,0xFF172B2B.toInt()))
         val graph=(application as BsdApplication).graph
         setContent { MaterialTheme(colorScheme=colors) { BsdScreen(graph) } }
     }
@@ -173,8 +179,9 @@ class MainActivity:ComponentActivity() {
         }
         notice=""
     }
-    Scaffold(topBar={ TopAppBar(title={Text("BullShitDetector")}) },
-        bottomBar={ NavigationBar {
+    Scaffold(containerColor=MaterialTheme.colorScheme.background,
+        topBar={ TopAppBar(title={Text("BullShitDetector")}) },
+        bottomBar={ NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
             listOf(c.t("Scan","Vizsgálat"),c.t("History","Előzmények"),c.t("Settings","Beállítások")).forEachIndexed { index,label ->
                 NavigationBarItem(selected=tab==index,onClick={tab=index;selected=null;notice=""},
                     icon={Text(listOf("◎","▤","⚙")[index])},label={Text(label)},modifier=Modifier.testTag("tab-"+index))

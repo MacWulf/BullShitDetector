@@ -3,6 +3,8 @@ package bsd.app.ui
 import bsd.core.*
 import java.util.Locale
 
+enum class ReportCompletion { READY, PARTIAL, NO_CLAIMS }
+
 class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
     fun t(en:String, magyar:String)=if(hu) magyar else en
     fun verdict(v:Verdict?)=when(v) {
@@ -13,13 +15,33 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         Verdict.UNVERIFIABLE -> t("Unverifiable","Ellenőrizhetetlen")
         null -> t("Not resolved","Nem lezárt")
     }
+    /** UI-only classification, also valid for reports saved before message codes existed. */
+    fun reportCompletion(job:AnalysisJob):ReportCompletion? = when {
+        job.stage!=JobStage.COMPLETE -> null
+        job.claims.isEmpty() || job.message=="no_checkable_claims" -> ReportCompletion.NO_CLAIMS
+        job.message=="partial" || job.findings.size < job.claims.size ||
+            job.findings.any { it.verdict==null } -> ReportCompletion.PARTIAL
+        else -> ReportCompletion.READY
+    }
+
+    fun jobStatus(job:AnalysisJob)=when(reportCompletion(job)) {
+        ReportCompletion.NO_CLAIMS -> t("No checkable claims","Nincs ellenőrizhető állítás")
+        ReportCompletion.PARTIAL -> t("Partial report","Részleges jelentés")
+        ReportCompletion.READY, null -> stage(job.stage)
+    }
+
+    fun progress(job:AnalysisJob):String? = job.claims.size.takeIf { it>0 }?.let { total ->
+        val checked=job.findings.size
+        t("$checked of $total claims reviewed","Átnézve: $checked / $total állítás")
+    }
+
     // Only fixed diagnoses are exposed, never upstream bodies, inputs, URLs or exception text.
     fun problem(job:AnalysisJob):String? {
-        if(job.stage==JobStage.COMPLETE) return when (job.message) {
-            "no_checkable_claims" -> t("No checkable claims were found; this is not a positive verdict.",
+        if(job.stage==JobStage.COMPLETE) return when (reportCompletion(job)) {
+            ReportCompletion.NO_CLAIMS -> t("No checkable claims were found; this is not a positive verdict.",
                 "Nem találtunk ellenőrizhető állítást. Ez nem pozitív minősítés.")
-            "partial" -> t("Partial report: some claims remain unresolved.",
-                "Részleges jelentés: néhány állítás ellenőrzése nem zárult le.")
+            ReportCompletion.PARTIAL -> t("Some claims remain unresolved. No verdict was issued for them.",
+                "Néhány állítás ellenőrzése nem zárult le. Ezekhez nincs minősítés.")
             else -> null
         }
         if(job.stage !in setOf(JobStage.FAILED,JobStage.PAUSED_AUTH,JobStage.PAUSED_QUOTA,JobStage.PAUSED_NETWORK)) return null
@@ -51,6 +73,23 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         }
         return "$step: $reason"
     }
+    fun decision(reason:String):String? = when(reason) {
+        "research_not_closed" -> t("The research did not reach a conclusion.", "A kutatás nem jutott következtetésre.")
+        "insufficient_validated_evidence" -> t("Not enough verified evidence for a verdict.",
+            "Nincs elég igazolt bizonyíték a minősítéshez.")
+        "research_response_inconclusive" -> t("The evidence response could not be verified. No verdict was issued.",
+            "A bizonyítékokra kapott válasz nem volt ellenőrizhető. Nincs minősítés.")
+        "conflicting_evidence", "unresolved_conflict" -> t("The evidence is conflicting.", "A bizonyítékok ellentmondanak egymásnak.")
+        "source_inaccessible" -> t("A source needed for verification was unavailable.", "Az ellenőrzéshez szükséges egyik forrás nem volt elérhető.")
+        "validated_refutation" -> t("Verified evidence contradicts the claim.", "Igazolt bizonyíték cáfolja az állítást.")
+        "validated_misleading_comparison" -> t("The comparison is misleading on an equivalent basis.",
+            "Azonos alapra vetítve az összehasonlítás félrevezető.")
+        "validated_support" -> t("Verified evidence supports the claim.", "Igazolt bizonyíték támasztja alá az állítást.")
+        "documented_search_no_support" -> t("The documented search found no supporting evidence.",
+            "A dokumentált keresés nem talált alátámasztó bizonyítékot.")
+        else -> null  // Unrecognized codes are never displayed as copy.
+    }
+
     fun sessionProblem(kind:FailureKind):String = when (kind) {
         FailureKind.NETWORK -> t("Could not check access. Check your connection and try again.",
             "A hozzáférés nem ellenőrizhető. Nézd meg a kapcsolatot és próbáld újra.")

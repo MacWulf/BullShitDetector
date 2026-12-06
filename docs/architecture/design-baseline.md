@@ -12,3 +12,15 @@ Approved basis: [BullShitDetector UI/UX v1](https://github.com/MacWulf/BullShitD
 | Account | Existing access state and settings remain; debug fixture state is disclosed at entry and in results. |
 
 Intentional adaptations: one active product (no queue UI); Android system camera/picker; native dialogs rather than pixel matching individual HTML pages. Real OpenAI authorization and Phase 2 remain gated. Visual/accessibility acceptance across the entire prototype and physical-camera validation are not inferred from a demo smoke test.
+
+## Native presentation pass (BSD-46)
+
+- Review status is derived at render time from the saved job and its findings. A
+  partial report and a report with no checkable claims have different labels
+  from a completed review. Reviewed counts count attempted claims, not
+  successful verdicts. Rendering does not rewrite earlier reports.
+- Reuse native Material 3 cards, navigation, dialogs and system chrome. Apply
+  approved surface/outline/ink colors and show a text status alongside color.
+  Keep claim and source details in native dialogs, per the existing adaptation.
+- Known decision codes map to fixed EN/HU copy; arbitrary codes are not shown.
+  This changes presentation only, not the evidence rules, access or retention.

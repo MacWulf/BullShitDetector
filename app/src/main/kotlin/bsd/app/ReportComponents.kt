@@ -9,23 +9,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
 import bsd.app.ui.Copy
+import bsd.app.ui.ReportCompletion
 import bsd.core.*
 import kotlinx.coroutines.launch
 
-private fun researchDecisionText(reason:String,c:Copy)=if(reason=="research_response_inconclusive")
-    c.t("The evidence response could not be verified. No verdict was issued.",
-        "A bizonyítékokra kapott válasz nem volt ellenőrizhető. Nincs minősítés.") else reason
+private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
+    val name=p.name.trim()
+    val brand=p.brand.trim().takeUnless { name.equals(it,true) || name.startsWith("$it ",true) }
+    listOfNotNull(brand,name,p.variant.trim()).filter { it.isNotBlank() }.joinToString(" ")
+} ?: if(j.input.kind==InputKind.PHOTO) c.t("Photo","Fotó") else j.input.value
+
+@Composable private fun JobStatus(j:AnalysisJob,c:Copy) {
+    val tint=when(c.reportCompletion(j)) {
+        ReportCompletion.PARTIAL, ReportCompletion.NO_CLAIMS -> Color(0xFF79500E)
+        ReportCompletion.READY -> Color(0xFF23643D)
+        null -> if(j.stage==JobStage.FAILED) MaterialTheme.colorScheme.error else Color(0xFF475D76)
+    }
+    StatusBadge(c.jobStatus(j),tint)
+}
 
 @Composable internal fun JobCard(j:AnalysisJob,c:Copy,onClick:()->Unit) {
-    Card(onClick=onClick,modifier=Modifier.fillMaxWidth().testTag("job_"+j.id)) {
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text((if(j.flagged) "💩 " else "")+(j.product?.let{it.brand+" "+it.name+" "+it.variant}
-                ?: if(j.input.kind==InputKind.PHOTO) c.t("Photo","Fotó") else j.input.value),
-                style=MaterialTheme.typography.titleMedium)
-            Text(c.stage(j.stage))
+    OutlinedCard(onClick=onClick,modifier=Modifier.fillMaxWidth().testTag("job_"+j.id),
+        colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text((if(j.flagged) "💩 " else "")+productTitle(j,c),style=MaterialTheme.typography.titleMedium)
+            JobStatus(j,c)
             if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text("${j.findings.size} / ${j.claims.size}")
+            c.progress(j)?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
         }
     }
 }
@@ -37,15 +50,19 @@ private fun researchDecisionText(reason:String,c:Copy)=if(reason=="research_resp
         Text(c.t("Saved report · not a fresh check","Mentett jelentés · nem friss ellenőrzés"),
             style=MaterialTheme.typography.labelLarge)
     }
-    Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        Text(j.product?.let{listOf(it.brand,it.name,it.variant).joinToString(" ")}
-            ?: if(j.input.kind==InputKind.PHOTO) c.t("Photo","Fotó") else j.input.value,
-            style=MaterialTheme.typography.headlineSmall)
-        Text(c.stage(j.stage),style=MaterialTheme.typography.titleMedium)
-        c.problem(j)?.let { Text(it,style=MaterialTheme.typography.bodyMedium) }
-        Text("${j.findings.size} / ${j.claims.size}",style=MaterialTheme.typography.labelLarge)
-        if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+    OutlinedCard(
+        modifier=Modifier.fillMaxWidth(),
+        colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text((if(j.flagged) "💩 " else "")+productTitle(j,c),style=MaterialTheme.typography.headlineSmall)
+            JobStatus(j,c)
+            c.problem(j)?.let { Text(it,style=MaterialTheme.typography.bodyMedium) }
+            c.progress(j)?.let { Text(it,style=MaterialTheme.typography.labelLarge) }
+            if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
         }
     }
     if(j.simulated) Text(c.t("Synthetic report. Never use as purchasing evidence.","Szimulált jelentés. Vásárlási bizonyítékként nem használható."),color=MaterialTheme.colorScheme.error)
@@ -59,11 +76,13 @@ private fun researchDecisionText(reason:String,c:Copy)=if(reason=="research_resp
     Text(c.t("Absence of a flag is not proof of all claims.","A jelzés hiánya nem igazolja az összes állítást."))
     if(j.findings.isNotEmpty()) Text(c.t("Claims","Állítások"),style=MaterialTheme.typography.titleLarge)
     j.findings.forEach { f ->
-        Card(onClick={selectedClaim=f},modifier=Modifier.fillMaxWidth().testTag("claim_"+f.claim.id)) {
+        OutlinedCard(onClick={selectedClaim=f},modifier=Modifier.fillMaxWidth().testTag("claim_"+f.claim.id),
+            colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),
+            border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 VerdictBadge(f,c)
                 Text(f.claim.original,style=MaterialTheme.typography.titleMedium)
-                Text(researchDecisionText(f.decisionReason,c),style=MaterialTheme.typography.bodyMedium)
+                c.decision(f.decisionReason)?.let { Text(it,style=MaterialTheme.typography.bodyMedium) }
                 Text(c.t("Claim details","Állítás részletei"),color=MaterialTheme.colorScheme.primary)
             }
         }
@@ -95,11 +114,14 @@ private fun researchDecisionText(reason:String,c:Copy)=if(reason=="research_resp
             VerdictBadge(finding,c)
             Text(finding.claim.original,style=MaterialTheme.typography.titleMedium)
             finding.claim.interpretation?.let { Text(c.t("Implied meaning: ","Sugallt jelentés: ")+it) }
-            Text(c.t("Why this verdict?","Miért ez a minősítés?"),style=MaterialTheme.typography.titleSmall)
-            Text(researchDecisionText(finding.decisionReason,c))
+            Text(if(finding.verdict==null) c.t("Why no verdict?","Miért nincs minősítés?")
+                else c.t("Why this verdict?","Miért ez a minősítés?"),style=MaterialTheme.typography.titleSmall)
+            c.decision(finding.decisionReason)?.let { Text(it) }
             if(finding.research.rationale.isNotBlank()) Text(finding.research.rationale)
-            Text(c.t("Applicability and uncertainty","Alkalmazhatóság és bizonytalanság"),style=MaterialTheme.typography.titleSmall)
-            if(finding.research.uncertainty!="research_response_inconclusive") Text(finding.research.uncertainty)
+            if(finding.research.uncertainty.isNotBlank() && finding.research.uncertainty!="research_response_inconclusive") {
+                Text(c.t("Applicability and uncertainty","Alkalmazhatóság és bizonytalanság"),style=MaterialTheme.typography.titleSmall)
+                Text(finding.research.uncertainty)
+            }
             Text(c.t("Rule: ","Szabály: ")+finding.ruleVersion)
             Text(c.t("Sources","Források"),style=MaterialTheme.typography.titleSmall)
             if(sources.isEmpty()) Text(c.t("No source recorded for this claim.","Ehhez az állításhoz nincs rögzített forrás."))
@@ -124,7 +146,11 @@ private fun researchDecisionText(reason:String,c:Copy)=if(reason=="research_resp
         Verdict.CONTRADICTED,Verdict.UNSUBSTANTIATED -> Color(0xFF993F30)
         Verdict.UNVERIFIABLE,null -> Color(0xFF475D76)
     }
+    StatusBadge(c.verdict(finding.verdict),tint)
+}
+
+@Composable private fun StatusBadge(label:String,tint:Color) {
     Surface(color=tint.copy(alpha=0.1f),contentColor=tint,shape=MaterialTheme.shapes.small) {
-        Text(c.verdict(finding.verdict),Modifier.padding(horizontal=10.dp,vertical=5.dp),style=MaterialTheme.typography.labelLarge)
+        Text(label,Modifier.padding(horizontal=10.dp,vertical=5.dp),style=MaterialTheme.typography.labelLarge)
     }
 }
