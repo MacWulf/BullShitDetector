@@ -21,10 +21,20 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0-dev"
+        buildConfigField("boolean", "PLAN_PREVIEW", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
         debug { applicationIdSuffix = ".demo"; versionNameSuffix = "-demo"; buildConfigField("boolean", "DEMO", "true") }
+        create("planPreview") {
+            applicationIdSuffix = ".planpreview"
+            versionNameSuffix = "-plan-preview"
+            buildConfigField("boolean", "PLAN_PREVIEW", "true")
+            manifestPlaceholders["appAuthRedirectScheme"] = "bsd-planpreview-disabled"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            buildConfigField("boolean", "DEMO", "false")
+        }
         release {
             isMinifyEnabled = false
             buildConfigField("boolean", "DEMO", "false")
@@ -43,6 +53,11 @@ android {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
     implementation(project(":core"))
+    "planPreviewImplementation"(project(":provider-openai"))
+    "planPreviewImplementation"("net.openid:appauth:0.11.1")
+    "planPreviewImplementation"("com.nimbusds:oauth2-oidc-sdk:11.38.2")
+    // Existing disposable browser callback harness; never bundled in debug or release.
+    "planPreviewImplementation"("com.squareup.okhttp3:mockwebserver:4.12.0")
     "releaseImplementation"(project(":provider-openai"))
     "releaseImplementation"("net.openid:appauth:0.11.1")
     "releaseImplementation"("com.nimbusds:oauth2-oidc-sdk:11.38.2")
@@ -68,3 +83,4 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
+
