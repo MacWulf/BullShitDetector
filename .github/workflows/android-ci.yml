@@ -11,6 +11,7 @@ on:
       - 'gradle.properties'
       - 'scripts/android_demo_smoke.py'
       - 'scripts/android_plan_flow_smoke.py'
+      - 'scripts/android_ci_smoke.sh'
       - '.github/workflows/android-ci.yml'
 permissions:
   contents: read
@@ -106,11 +107,7 @@ jobs:
           arch: x86_64
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
-          script: |
-            python3 scripts/android_demo_smoke.py demo-apk/app-debug.apk smoke-evidence &&
-            if [ "${{ needs.build.outputs.plan-artifact != '' && startsWith(github.head_ref, 'poc/bsd-2-flow-') }}" = true ]; then
-              python3 scripts/android_plan_flow_smoke.py plan-apk/app-planPreview.apk smoke-evidence
-            fi
+          script: sh scripts/android_ci_smoke.sh ${{ startsWith(github.head_ref, 'poc/bsd-2-flow-') }}
       - name: Upload emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
