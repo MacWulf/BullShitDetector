@@ -14,7 +14,7 @@ enum class DiagnosticEvent(val detail: Boolean = false) {
     WEB_EVIDENCE, CATALOG_LOADED(true),
     PROVIDER_REQUEST_START(true), PROVIDER_REQUEST_END(true),
     SDK_STREAM(true), SDK_SEARCH(true), SDK_ANSWER(true), SDK_CITATION_INPUT(true),
-    SDK_CITATION_MATCH(true), SDK_CITATION_REJECT(true)
+    SDK_CITATION_MATCH(true), SDK_CITATION_REJECT(true), OAUTH_EXCHANGE_CAUSE
 }
 
 typealias DiagnosticSink = (DiagnosticEvent, Int, Int, Int) -> Unit

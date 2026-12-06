@@ -47,7 +47,8 @@ class DeviceDiagnostics(private val context: Context) {
             "SDK_ANSWER: a=0 absent/1 unphased/2 final, b=item_done_url_annotations, c=final_url_annotations\n" +
             "SDK_CITATION_INPUT: a=stream_annotation_events, b=stream_url_annotations, c=malformed_candidates\n" +
             "SDK_CITATION_MATCH: a=stream_candidates_for_selected_part, b=unique_accepted_urls, c=storage_cap_hits\n" +
-            "SDK_CITATION_REJECT: a=invalid_span, b=invalid_url_or_length, c=sdk_unmapped_events\n"
+            "SDK_CITATION_REJECT: a=invalid_span, b=invalid_url_or_length, c=sdk_unmapped_events\n" +
+            "OAUTH_EXCHANGE_CAUSE: a=0 sign-in/1 refresh, b=0 none/1 DNS/2 peer/3 TLS/4 timeout/5 connect/6 protocol/7 interrupted/8 socket/9 IO/10 other, c=0 unknown/1 transport/2 OAuth/3 other\n"
         val stream = context.contentResolver.openOutputStream(uri, "wt") ?: return false
         stream.bufferedWriter(Charsets.UTF_8).use { it.write(header); it.write(snapshot); it.newLine() }
         return true

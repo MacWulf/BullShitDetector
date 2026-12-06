@@ -109,6 +109,7 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
             val (token, failure) = send(exchange)
             if (token == null) {
                 Diagnostics.record(DiagnosticEvent.EXCHANGE_FAILED)
+                recordExchangeCause(failure, false)
                 throw exchangeFailure(failure)
             }
             val id = requireNotNull(token.idToken)
@@ -166,6 +167,7 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
                 val (response, failure) = send(request)
                 if (response == null) {
                     Diagnostics.record(DiagnosticEvent.REFRESH_FAILED)
+                    recordExchangeCause(failure, true)
                     if (isTerminalRefresh(failure?.error)) {
                         persist(mappingOnly(saved))
                         return@withLock null
@@ -197,6 +199,17 @@ internal class TokenSharingOAuth(private val context: Context) : OAuthCredential
     }
 
     /** Classify only documented/fixed machine values; no upstream body reaches UI or logs. */
+    private fun recordExchangeCause(error: AuthorizationException?, refresh: Boolean) {
+        Diagnostics.record(DiagnosticEvent.OAUTH_EXCHANGE_CAUSE, if (refresh) 1 else 0,
+            classifyOAuthCause(error?.cause), when {
+                error == null -> 0
+                error.type == AuthorizationException.TYPE_GENERAL_ERROR &&
+                    error.code == AuthorizationException.GeneralErrors.NETWORK_ERROR.code -> 1
+                error.type == AuthorizationException.TYPE_OAUTH_TOKEN_ERROR -> 2
+                else -> 3
+            })
+    }
+
     private fun exchangeFailure(error:AuthorizationException?):ProviderFailure {
         val kind=when {
             error?.error in setOf("rate_limit_exceeded","usage_limit_exceeded") -> FailureKind.QUOTA
