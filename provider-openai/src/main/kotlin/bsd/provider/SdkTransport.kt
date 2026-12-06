@@ -56,7 +56,11 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
             "invalid_user" in code || "auth_required" in code || "revoked" in code -> FailureKind.AUTH
             else -> FailureKind.INVALID_RESPONSE
         }
-        throw ProviderFailure(kind,"official_provider_error")
+        val reason=when(code) {
+            "incomplete_response", "stream_not_completed" -> code
+            else -> "official_provider_error"
+        }
+        throw ProviderFailure(kind,reason)
     } catch(e:Exception) {
         // No exception body is logged: service errors may contain request content.
         val kind=when(e.javaClass.simpleName) {
@@ -65,6 +69,12 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
             "OpenAIIOException","SocketTimeoutException","IOException","ConnectException","InternalServerException" -> FailureKind.NETWORK
             else -> FailureKind.INVALID_RESPONSE
         }
-        throw ProviderFailure(kind,"official_provider_request_failed")
+        val reason=when(e.javaClass.simpleName) {
+            "BadRequestException" -> "server_bad_request"
+            "NotFoundException" -> "server_not_found"
+            "UnprocessableEntityException" -> "server_unprocessable"
+            else -> "official_provider_request_failed"
+        }
+        throw ProviderFailure(kind,reason)
     }
 }
