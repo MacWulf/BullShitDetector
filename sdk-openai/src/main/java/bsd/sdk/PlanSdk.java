@@ -15,10 +15,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Iterator;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 /** Official SDK binding. Accepts only a token supplied by the registered OAuth credential layer. */
 public final class PlanSdk {
     private static final String BASE = "https://api.openai.com/v1";
+    /** Numeric metadata only. Never publish SDK payloads, identifiers, text, or URLs. */
+    public static final class Trace {
+        public int events, doneMessages, finalMessages, searchEvents, finalSearches;
+        public int streamAnnotations, streamUrls, finalAnnotations, doneAnnotations;
+        public int streamMatched, rejectedSpan, rejectedUrl, malformed, accepted, capped;
+        public int answerKind, terminal, unmappedEvents; // answer: 0 none, 1 unspecified, 2 explicit final; terminal: 0 missing, 1 complete, 2 failed, 3 incomplete
+    }
     public static final class Result {
         public final String text;
         public final Map<String,String> citations;
@@ -65,6 +73,9 @@ public final class PlanSdk {
     }
 
     public Result complete(String oauthToken,String model,String instructions,String text,String imageDataUrl,boolean web) {
+        return complete(oauthToken,model,instructions,text,imageDataUrl,web, trace -> {});
+    }
+    public Result complete(String oauthToken,String model,String instructions,String text,String imageDataUrl,boolean web, Consumer<Trace> observer) {
         OpenAIClient client=client(oauthToken);
         try {
             var content=new ArrayList<ResponseInputContent>();
@@ -84,7 +95,9 @@ public final class PlanSdk {
                 .store(false);
             setWebSearch(builder, web);
             try(StreamResponse<ResponseStreamEvent> stream=client.responses().createStreaming(builder.build())) {
-                return readResult(stream.stream().iterator());
+                var trace=new Trace();
+                try { return readResult(stream.stream().iterator(),trace); }
+                finally { try { observer.accept(trace); } catch(RuntimeException ignored) { /* Observability cannot change the result. */ } }
             }
         } finally { client.close(); }
     }
@@ -93,6 +106,9 @@ public final class PlanSdk {
     private record Citation(String url, String title, long start, long end) {}
     // Only completed output in this attempt can supply text or trusted provenance.
     static Result readResult(Iterator<ResponseStreamEvent> events) {
+        return readResult(events,new Trace());
+    }
+    static Result readResult(Iterator<ResponseStreamEvent> events, Trace trace) {
         Response finalResponse=null;
         int streamSearches=0;
         var doneMessages=new TreeMap<Long,ResponseOutputMessage>();
@@ -103,40 +119,55 @@ public final class PlanSdk {
             if(Thread.currentThread().isInterrupted()) throw new Failed("cancelled");
             if(++count>250000) throw new Failed("stream_limit");
             var event=events.next();
+            trace.events++;
+            if(event._json().isPresent()) trace.unmappedEvents++;
             if(event.failed().isPresent()) {
+                trace.terminal=2;
                 var error=event.failed().get().response().error();
                 throw new Failed(error.map(e->e.code().toString()).orElse("response_failed"));
             }
-            if(event.incomplete().isPresent() || event.error().isPresent()) throw new Failed("incomplete_response");
-            if(event.completed().isPresent()) { finalResponse=event.completed().get().response(); break; }
-            if (event.webSearchCallCompleted().isPresent()) streamSearches++;
+            if(event.incomplete().isPresent() || event.error().isPresent()) { trace.terminal=3; throw new Failed("incomplete_response"); }
+            if(event.completed().isPresent()) { trace.terminal=1; finalResponse=event.completed().get().response(); break; }
+            if (event.webSearchCallCompleted().isPresent()) { streamSearches++; trace.searchEvents++; }
             var item=event.outputItemDone().orElse(null);
             if(item!=null) item.item().message().ifPresent(message->{
-                if(doneMessages.size()<256) doneMessages.put(item.outputIndex(),message);
+                trace.doneMessages++;
+                if(doneMessages.size()<256) doneMessages.put(item.outputIndex(),message); else trace.capped++;
             });
             var added=event.outputTextAnnotationAdded().orElse(null);
-            if(added!=null && totalAnnotations<4096) {
+            if(added!=null) {
+                trace.streamAnnotations++;
+                if(totalAnnotations>=4096) { trace.capped++; continue; }
                 try {
                     var url=added.annotation().flatMap(a->a.urlCitation()).orElse(null);
-                    if (url!=null && url.url().length()<=2048 && url.title().length()<=2048) {
+                    if (url!=null) {
+                        trace.streamUrls++;
+                        if(url.url().length()>2048 || url.title().length()>2048) { trace.rejectedUrl++; continue; }
                         var key=new ContentKey(added.itemId(),added.contentIndex());
                         annotations.computeIfAbsent(key,k->new ArrayList<>())
                             .add(new Citation(url.url(),url.title(),url.startIndex(),url.endIndex()));
                         totalAnnotations++;
                     }
-                } catch (RuntimeException ignored) { /* Unusable metadata is never evidence. */ }
+                } catch (RuntimeException ignored) { trace.malformed++; }
             }
         }
         if(finalResponse==null) throw new Failed("stream_not_completed");
-        if(finalResponse.status().filter(status->!ResponseStatus.COMPLETED.equals(status)).isPresent())
-            throw new Failed("incomplete_response");
+        if(finalResponse.status().filter(status->!ResponseStatus.COMPLETED.equals(status)).isPresent()) {
+            trace.terminal=3; throw new Failed("incomplete_response");
+        }
         var messages=new LinkedHashMap<String,ResponseOutputMessage>();
-        for(var message:doneMessages.values()) messages.put(message.id(),message);
+        for(var message:doneMessages.values()) {
+            trace.doneAnnotations+=urlAnnotations(message);
+            messages.put(message.id(),message);
+        }
+        var completedItems=new LinkedHashMap<>(messages);
         int finalSearches=0;
         for(var item:finalResponse.output()) {
             if(item.webSearchCall().filter(call ->
-                ResponseFunctionWebSearch.Status.COMPLETED.equals(call.status())).isPresent()) finalSearches++;
+                ResponseFunctionWebSearch.Status.COMPLETED.equals(call.status())).isPresent()) { finalSearches++; trace.finalSearches++; }
             item.message().ifPresent(message->{
+                trace.finalMessages++;
+                trace.finalAnnotations+=urlAnnotations(message);
                 // An explicitly incomplete terminal item cannot attest completed output.
                 if (!ResponseOutputMessage.Status.COMPLETED.equals(message.status()) ||
                     !message.content().isEmpty() || !messages.containsKey(message.id()))
@@ -153,6 +184,8 @@ public final class PlanSdk {
             if (explicitFinal || !finalPhase) {chosen=message; finalPhase=explicitFinal;}
         }
         if(chosen==null) throw new Failed("empty_structured_output");
+        trace.answerKind=finalPhase?2:1;
+        var earlier=completedItems.get(chosen.id());
         StringBuilder output=new StringBuilder(); Map<String,String> citations=new LinkedHashMap<>();
         long contentIndex=0;
         for(var part:chosen.content()) {
@@ -161,21 +194,52 @@ public final class PlanSdk {
             if(t!=null) {
                 output.append(t.text());
                 if(output.length()>500_000) throw new Failed("output_limit");
-                for(var annotation:t.annotations()) annotation.urlCitation().ifPresent(c->putCitation(citations,c.url(),c.title(),c.startIndex(),c.endIndex(),t.text().length()));
-                for(var c:annotations.getOrDefault(new ContentKey(chosen.id(),contentIndex),List.of()))
-                    putCitation(citations,c.url(),c.title(),c.start(),c.end(),t.text().length());
+                addAnnotations(citations,t,trace);
+                // A completion summary can omit annotations. Reuse earlier typed metadata only
+                // for the same completed message, part and exact text, never on a changed answer.
+                if(earlier!=null && earlier!=chosen && ResponseOutputMessage.Status.COMPLETED.equals(earlier.status())
+                    && earlier.phase().map(ResponseOutputMessage.Phase.FINAL_ANSWER::equals).orElse(true)
+                    && contentIndex < earlier.content().size()) {
+                    try {
+                        var same=earlier.content().get((int)contentIndex).outputText().orElse(null);
+                        if(same!=null && same.text().equals(t.text())) addAnnotations(citations,same,trace);
+                    } catch(RuntimeException ignored) { trace.malformed++; }
+                }
+                for(var c:annotations.getOrDefault(new ContentKey(chosen.id(),contentIndex),List.of())) {
+                    trace.streamMatched++;
+                    putCitation(citations,c.url(),c.title(),c.start(),c.end(),t.text().length(),trace);
+                }
             }
             contentIndex++;
         }
         if(output.toString().isBlank()) throw new Failed("empty_structured_output");
+        trace.accepted=citations.size();
         return new Result(output.toString(),citations,streamSearches,finalSearches);
     }
 
-    private static void putCitation(Map<String,String> cites,String url,String title,long start,long end,int size) {
-        if(start<0 || end<=start || end>size || url.length()>2048 || title.length()>2048 || cites.size()>=4096) return;
+    private static int urlAnnotations(ResponseOutputMessage message) {
+        int urls=0;
+        for(var part:message.content()) {
+            var value=part.outputText().orElse(null);
+            if(value!=null) try {
+                for(var annotation:value.annotations()) if(annotation.urlCitation().isPresent()) urls++;
+            } catch(RuntimeException ignored) { /* Observability must not affect message selection. */ }
+        }
+        return urls;
+    }
+    private static void addAnnotations(Map<String,String> citations, ResponseOutputText t, Trace trace) {
+        for(var annotation:t.annotations()) try {
+            annotation.urlCitation().ifPresent(c->putCitation(citations,c.url(),c.title(),c.startIndex(),c.endIndex(),t.text().length(),trace));
+        } catch(RuntimeException ignored) { trace.malformed++; }
+    }
+    private static void putCitation(Map<String,String> cites,String url,String title,long start,long end,int size,Trace trace) {
+        if(start<0 || end<=start || end>size) { trace.rejectedSpan++; return; }
+        if(url.length()>2048 || title.length()>2048) { trace.rejectedUrl++; return; }
+        if(cites.size()>=4096) { trace.capped++; return; }
         try {
             var uri=java.net.URI.create(url);
             if("https".equals(uri.getScheme()) && uri.getHost()!=null && uri.getUserInfo()==null) cites.putIfAbsent(url,title);
-        } catch(IllegalArgumentException ignored) { /* Invalid metadata is not evidence. */ }
+            else trace.rejectedUrl++;
+        } catch(IllegalArgumentException ignored) { trace.rejectedUrl++; }
     }
 }

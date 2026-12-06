@@ -53,14 +53,35 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
         return PlanGrant(accountId,c.clientId,c.scopes,models(c).keys)
     }
     override suspend fun complete(accountId:String,model:String,instructions:String,data:String,photoId:String?,web:Boolean):CompletedResponse {
-        val c=authorized(accountId)
-        // Actual account model list is checked before each inference by the application adapter.
-        return providerCall {
-            val result=sdk.complete(c.accessToken,model,instructions,data,photoId?.let(photoData),web)
-            if (web) Diagnostics.record(DiagnosticEvent.WEB_EVIDENCE,
-                result.completedSearchEvents, result.completedFinalSearches, result.citations.size)
-            CompletedResponse(result.text,result.citations.map{RetrievedCitation(it.key,it.value)}.toSet(),true,result.usedWeb)
+        val started=System.nanoTime()
+        Diagnostics.record(DiagnosticEvent.PROVIDER_REQUEST_START, if(web) 1 else 0, if(photoId!=null) 1 else 0)
+        var outcome=0
+        try {
+            val c=authorized(accountId)
+            // Actual account model list is checked before each inference by the application adapter.
+            val response=providerCall {
+                val result=sdk.complete(c.accessToken,model,instructions,data,photoId?.let(photoData),web,::trace)
+                if (web) Diagnostics.record(DiagnosticEvent.WEB_EVIDENCE,
+                    result.completedSearchEvents, result.completedFinalSearches, result.citations.size)
+                CompletedResponse(result.text,result.citations.map{RetrievedCitation(it.key,it.value)}.toSet(),true,result.usedWeb)
+            }
+            outcome=1
+            return response
+        } catch(e:CancellationException) {
+            outcome=2
+            throw e
+        } finally {
+            Diagnostics.record(DiagnosticEvent.PROVIDER_REQUEST_END, outcome,
+                ((System.nanoTime()-started)/100_000_000L).coerceIn(0,10000).toInt())
         }
+    }
+    private fun trace(t:PlanSdk.Trace) {
+        Diagnostics.record(DiagnosticEvent.SDK_STREAM,t.events,t.terminal,t.doneMessages)
+        Diagnostics.record(DiagnosticEvent.SDK_SEARCH,t.searchEvents,t.finalSearches,t.finalMessages)
+        Diagnostics.record(DiagnosticEvent.SDK_ANSWER,t.answerKind,t.doneAnnotations,t.finalAnnotations)
+        Diagnostics.record(DiagnosticEvent.SDK_CITATION_INPUT,t.streamAnnotations,t.streamUrls,t.malformed)
+        Diagnostics.record(DiagnosticEvent.SDK_CITATION_MATCH,t.streamMatched,t.accepted,t.capped)
+        Diagnostics.record(DiagnosticEvent.SDK_CITATION_REJECT,t.rejectedSpan,t.rejectedUrl,t.unmappedEvents)
     }
     private suspend fun <T> providerCall(block:()->T):T = try {
         runInterruptible(Dispatchers.IO){block()}

@@ -36,10 +36,18 @@ class DeviceDiagnostics(private val context: Context) {
 
     fun export(uri: Uri): Boolean {
         val snapshot = journal.snapshot()
-        val header = "BSD diagnostics v1\n" +
+        val header = "BSD diagnostics v2\n" +
             "app_version=${BuildConfig.VERSION_NAME}; android_api=${Build.VERSION.SDK_INT}; detailed=$detailed\n" +
             "epoch_ms|event|a|b|c\n" +
-            "WEB_EVIDENCE: a=completed_stream_events, b=completed_final_calls, c=verified_url_citation_count\n"
+            "WEB_EVIDENCE: a=completed_stream_events, b=completed_final_calls, c=verified_url_citation_count\n" +
+            "PROVIDER_REQUEST_START: a=web_requested, b=photo_attached\n" +
+            "PROVIDER_REQUEST_END: a=0 failure/1 parsed/2 cancelled, b=elapsed_100ms\n" +
+            "SDK_STREAM: a=events_seen, b=0 no terminal/1 complete/2 failed/3 incomplete, c=item_done_messages\n" +
+            "SDK_SEARCH: a=stream_completed_searches, b=final_completed_searches, c=final_messages\n" +
+            "SDK_ANSWER: a=0 absent/1 unphased/2 final, b=item_done_url_annotations, c=final_url_annotations\n" +
+            "SDK_CITATION_INPUT: a=stream_annotation_events, b=stream_url_annotations, c=malformed_candidates\n" +
+            "SDK_CITATION_MATCH: a=stream_candidates_for_selected_part, b=unique_accepted_urls, c=storage_cap_hits\n" +
+            "SDK_CITATION_REJECT: a=invalid_span, b=invalid_url_or_length, c=sdk_unmapped_events\n"
         val stream = context.contentResolver.openOutputStream(uri, "wt") ?: return false
         stream.bufferedWriter(Charsets.UTF_8).use { it.write(header); it.write(snapshot); it.newLine() }
         return true

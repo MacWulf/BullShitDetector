@@ -38,4 +38,13 @@ class DiagnosticJournalTest {
         j.append(DiagnosticEvent.WEB_EVIDENCE, false, 1, 0, 2)
         assertEquals("100|WEB_EVIDENCE|1|0|2", j.snapshot())
     }
+
+    @Test fun detailedProviderMetadataUsesOnlyAllowlistedBoundedNumbers() {
+        var data = "100|SDK_ANSWER|test@example.com|1|0"
+        val j = DiagnosticJournal({ 100 }, { data }, { data = it })
+        j.append(DiagnosticEvent.SDK_STREAM, false, 1, 1, 1)
+        assertEquals("", j.snapshot())
+        j.append(DiagnosticEvent.SDK_CITATION_REJECT, true, -1, 99999, 2)
+        assertEquals("100|SDK_CITATION_REJECT|0|10000|2", j.snapshot())
+    }
 }

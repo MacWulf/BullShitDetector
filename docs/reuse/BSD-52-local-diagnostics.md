@@ -1,0 +1,22 @@
+# BSD-52: helyi diagnosztikai módszer
+Jira: BSD-52. A [Windows tesztstack](https://wolfprojects.atlassian.net/browse/BSD-6#comment-21384) a helyi futtatási alap; a valós hozzáférés elfogadási kapuja változatlanul BSD-2.
+
+## Egy futás, egy bizonyítékcsomag
+1. Írd fel a forrás commitját, az APK SHA-256-át, változatát és az emulátor Android API-ját; ne az eszköz sorozatszámát. Jelöld a módot: szintetikus vagy élő. Külön teszteset a név, URL, kamera, újraindítás, lemondás és váratlan megszakadás.
+2. Hibakereséshez egyszer kapcsold be a részletes diagnosztikát a Settingsben. Ismételhető köröknél egy hibajelenség esetén egy futás induljon, ne legyen párhuzamos elemzés; így az időrend és a kérés START/END sorai együtt olvashatók. Exportáld a naplót a hiba után és újraindítás után is, törlés előtt.
+3. Automatizálás: a meglévő plan-flow smoke validálja a pontos APK-t, az exportot, a kapcsolót, az újraindítást és a törlést. A meglévő demo/Appium út bizonyítja a UI-t és a virtuális kamerát tesztadattal. Képernyőkép, UI-fa és célzott Logcat kizárólag tiszta, fiók nélküli szintetikus körből. Élő körben csak a szűrt exportot mentsd; ne mentse a futtató a böngésző vagy a felhasználó egyéb nézeteit.
+4. Első eltérés: környezet / auth / előkészítés / szolgáltatói stream / kimenetfeldolgozás / forrásvalidáció / jelentés vagy tárolás. Rögzítsd a várt és mért eseményeket, a teszteset eredményét és a futás azonosítóját. Nyers csomag ne kerüljön a repóba vagy Jirába; oda elég a szűrt kivonat. A lokális szintetikus nyomokat legfeljebb 7 napig tartsd, kivéve ha konkrét hibajegyhez szükséges még az anonimizált kivonat.
+
+## A v2 export értelmezése
+- PROVIDER_REQUEST_START/END: web és kép jelző, sikertelen/értelmezett/megszakított, valamint 100 ms-os egységek. Értelmezett válasz nem egyenlő sikeres riporttal.
+- SDK_STREAM és SDK_SEARCH: feldolgozott események, terminális állapot, üzenet- és befejezett webes keresésszám. Ha nincs SDK sor, a megfigyelt streamfeldolgozásig még nem jutott el.
+- SDK_ANSWER és SDK_CITATION_INPUT: végső válasz fázisa, SDK-szinten felismert hivatkozások a lezárt üzenetben, terminális összegzésben és az önálló eseményben. Nulla minden csatornán azt bizonyítja, hogy az adapter nem kapott felismerhető metaadatot, nem azt, hogy biztosan mit küldött a szolgáltató a hálózaton.
+- SDK_CITATION_MATCH/REJECT: kiválasztott üzenetrészhez kötött események, elfogadott egyedi URL-ek, korlát, hibás szövegpozíció vagy URL, illetve SDK által nem leképezett események. Utóbbi csak számláló; nem maga az esemény.
+- WEB_EVIDENCE és a munkafolyamat vége: sikeres keresés és ellenőrzött hivatkozás külön mérték. A keresés önmagában nem válik forrássá; generált szöveges URL továbbra sem használható igazolásként.
+- A meglévő 128 soros, 7 napos helyi napló szűrése megmarad. Nincs nyers kérés, válasz, URL, kép, terméknév, fiókazonosító, tokentartalom vagy stack trace, automatikus feltöltés sincs. Kikapcsolt részletes módban a plusz sorok nem tárolódnak.
+
+## Regressziós kapu
+Próbáld külön: hiányzó metaadat; másik üzenethez/részhez tartozó esemény; hibás span; hibás URL; hiányzó terminális esemény; megváltozott terminális szöveg; azonos végső üzenet ritkított terminális összegzéssel. A ritkított összegzésnél csak azonos lezárt üzenet, azonos rész és azonos szöveg korábban érkezett típusos hivatkozása használható. A szintetikus PASS nem igazolja az élő ChatGPT-fiókot. Első élő validálás: ugyanazzal a kiadással, szándékos bejelentkezéssel, egy reprodukció, szűrt export, majd csak az igazolt eltérés javítása.
+
+## Reuse
+A meglévő BSD-52 DiagnosticJournal és Android export, az OpenAI Java SDK típusos eseményei és a meglévő Plan Flow automatizálás maradnak. Nem kerül be új hálózati logger, második napló vagy hitelesítési réteg.

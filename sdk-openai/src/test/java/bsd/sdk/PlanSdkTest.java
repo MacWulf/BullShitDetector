@@ -83,6 +83,43 @@ public class PlanSdkTest {
             assertTrue(PlanSdk.readResult(List.of(bad,complete).iterator()).citations.isEmpty());
         }
     }
+    @Test public void traceDistinguishesProviderOmissionWrongPartAndRejectedMetadata() throws Exception {
+        var complete=terminal(NO_SOURCE);
+        var missing=new PlanSdk.Trace();
+        assertTrue(PlanSdk.readResult(List.of(complete).iterator(),missing).citations.isEmpty());
+        assertEquals(1,missing.terminal);
+        assertEquals(0,missing.streamUrls+missing.doneAnnotations+missing.finalAnnotations);
+        var mismatched=new PlanSdk.Trace();
+        assertTrue(PlanSdk.readResult(List.of(citation("msg_fixture",1,6),complete).iterator(),mismatched).citations.isEmpty());
+        assertEquals(1,mismatched.streamUrls);
+        assertEquals(0,mismatched.streamMatched);
+        var rejected=new PlanSdk.Trace();
+        var badUrl=terminal(MESSAGE.replace("https://example.com/","http://example.com/"));
+        assertTrue(PlanSdk.readResult(List.of(citation("msg_fixture",0,99),badUrl).iterator(),rejected).citations.isEmpty());
+        assertEquals(1,rejected.streamMatched);
+        assertEquals(1,rejected.rejectedSpan);
+        assertEquals(1,rejected.rejectedUrl);
+    }
+    @Test public void summaryWithoutAnnotationsRetainsExactCompletedPartOnly() throws Exception {
+        var done=read("{\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":0,\"item\":"+MESSAGE+"}");
+        var seen=new PlanSdk.Trace();
+        assertEquals(1,PlanSdk.readResult(List.of(done,terminal(NO_SOURCE)).iterator(),seen).citations.size());
+        assertEquals(1,seen.doneAnnotations);
+        assertEquals(0,seen.finalAnnotations);
+        assertEquals(1,seen.accepted);
+        for(var changed:List.of(NO_SOURCE.replace("msg_fixture","msg_other"),NO_SOURCE.replace("\"fixture\"","\"changed\""))) {
+            assertTrue(PlanSdk.readResult(List.of(done,terminal(changed)).iterator()).citations.isEmpty());
+        }
+    }
+    @Test public void interruptedStreamStillReportsWhatWasRead() throws Exception {
+        var t=new PlanSdk.Trace();
+        assertEquals("stream_not_completed",assertThrows(PlanSdk.Failed.class,
+            () -> PlanSdk.readResult(List.of(citation("msg_fixture",0,6)).iterator(),t)).code);
+        assertEquals(1,t.events);
+        assertEquals(1,t.streamUrls);
+        assertEquals(0,t.terminal);
+        assertEquals(0,t.accepted);
+    }
     @Test public void completedItemCanSupplyFinalTextButCommentaryCannotPolluteIt() throws Exception {
         String commentary=NO_SOURCE.replace("\"role\":\"assistant\"","\"role\":\"assistant\",\"phase\":\"commentary\"")
             .replace("msg_fixture","msg_commentary").replace("\"fixture\"","\"Progress\"");
