@@ -51,6 +51,13 @@ public final class PlanSdk {
             return new String(out.toByteArray(),StandardCharsets.UTF_8);
         } finally { client.close(); }
     }
+    // The product pipeline only requests web search for steps that require external evidence.
+    static ResponseCreateParams.Builder setWebSearch(ResponseCreateParams.Builder builder, boolean required) {
+        if (required) builder.addTool(WebSearchTool.builder().type(WebSearchTool.Type.WEB_SEARCH).build())
+            .toolChoice(ToolChoiceOptions.REQUIRED);
+        return builder;
+    }
+
     public Result complete(String oauthToken,String model,String instructions,String text,String imageDataUrl,boolean web) {
         OpenAIClient client=client(oauthToken);
         try {
@@ -69,7 +76,7 @@ public final class PlanSdk {
             var builder=ResponseCreateParams.builder().model(model).instructions(instructions)
                 .inputOfResponse(java.util.Collections.singletonList(ResponseInputItem.ofEasyInputMessage(user)))
                 .store(false);
-            if(web) builder.addTool(WebSearchTool.builder().type(WebSearchTool.Type.WEB_SEARCH).build());
+            setWebSearch(builder, web);
             Response finalResponse=null;
             try(StreamResponse<ResponseStreamEvent> stream=client.responses().createStreaming(builder.build())) {
                 Iterator<ResponseStreamEvent> events=stream.stream().iterator();
@@ -90,7 +97,8 @@ public final class PlanSdk {
             StringBuilder output=new StringBuilder(); Map<String,String> citations=new LinkedHashMap<>();
             boolean usedWeb=false;
             for(var item:finalResponse.output()) {
-                if(item.webSearchCall().isPresent()) usedWeb=true;
+                if(item.webSearchCall().filter(call ->
+                    ResponseFunctionWebSearch.Status.COMPLETED.equals(call.status())).isPresent()) usedWeb=true;
                 item.message().ifPresent(message->message.content().forEach(part->part.outputText().ifPresent(t->{
                     output.append(t.text());
                     for(var annotation:t.annotations()) annotation.urlCitation().ifPresent(c->citations.put(c.url(),c.title()));
