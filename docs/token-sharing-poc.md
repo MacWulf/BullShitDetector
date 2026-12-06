@@ -1,0 +1,15 @@
+# BSD-2: private Android Token Sharing feasibility probe
+
+This is a distinct, disposable app (`hu.macwulf.bullshitdetector.tokenpoc`) for the owner's local Android test only. The product, existing demo APK, HTTPS App Link path and default production lock are unchanged. This branch is not an entitlement, a production recommendation, or a request to publish the repository. Do not distribute or activate a product build on this evidence alone.
+
+1. Open the probe and choose **Continue with ChatGPT**. Review the real OpenAI sign-in and plan consent yourself in the system browser. No password, code or token should be pasted or sent. Return to the app from the callback page.
+2. Identity verification and confirmed plan scopes must succeed before the catalog is fetched. Choose a visible model yourself. Nothing calls inference automatically.
+3. **Run synthetic image and web checks** sends two diagnostic requests through the official SDK, using only a locally generated red square and a public example-domain query. No actual product or personal image is sent. Photo success checks the expected color; web success requires both a web tool call and a source annotation. Model limitations, absence of consent and timeouts are not pass results.
+4. Discard local session or close the activity to discard the credentials. This one-shot probe does not implement refresh, return login or remote revocation. A stable non-identifying host ID and a one-shot registration marker are the only persisted values. Manage/revoke the OAuth grant in ChatGPT settings. No credentials or raw response text are shown or logged by the probe.
+5. Tests verify callback path, method, host, state, ambiguity, denial and issued client handling with fake input. True handset callback, live consent and actual responses remain unverified until the owner completes the test.
+
+## Reuse and constraints
+- [BSD-2](https://wolfprojects.atlassian.net/browse/BSD-2), [OpenAI local/OSS registration](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), [plan inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference), [preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+- Reuse the product's AppAuth, Nimbus and official OpenAI Responses SDK adapter. AppAuth constructs PKCE and performs exchange; Nimbus verifies signature, issuer, audience and nonce. The probe performs the local callback binding/validation only.
+- [OkHttp MockWebServer 4.12.0](https://github.com/square/okhttp/tree/parent-4.12.0/mockwebserver), Apache-2.0, is an existing HTTP test harness, selected for this disposable probe instead of writing an HTTP server. The listener binds IPv4 loopback on a single ephemeral port for one short attempt, discards request bodies and turns off its request logger. It is not a production dependency; it is not linked by :app.
+- Fixed documented HTTPS OpenAI endpoints; no copied native client registration, secret, paid API fallback, external backend, or import from Codex. Provider eligibility and end-to-end testing on Android are still conditions for proceeding.
