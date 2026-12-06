@@ -27,7 +27,9 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
     fun jobStatus(job:AnalysisJob)=when(reportCompletion(job)) {
         ReportCompletion.NO_CLAIMS -> t("No checkable claims","Nincs ellenőrizhető állítás")
         ReportCompletion.PARTIAL -> t("Partial report","Részleges jelentés")
-        ReportCompletion.READY, null -> stage(job.stage)
+        ReportCompletion.READY -> stage(job.stage)
+        null -> if(job.stage==JobStage.PAUSED_NETWORK && job.message=="provider_timeout")
+            t("AI request timed out","Az AI-kérés túllépte az időkorlátot") else stage(job.stage)
     }
 
     fun progress(job:AnalysisJob):String? = job.claims.size.takeIf { it>0 }?.let { total ->
@@ -64,6 +66,8 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
             "server_bad_request" -> t("OpenAI rejected the analysis request (400).","Az OpenAI elutasította az elemzési kérést (400).")
             "server_not_found" -> t("OpenAI could not find the requested model or route (404).","Az OpenAI nem találta a kért modellt vagy útvonalat (404).")
             "server_unprocessable" -> t("OpenAI could not process the analysis request (422).","Az OpenAI nem tudta feldolgozni az elemzési kérést (422).")
+            "provider_timeout" -> t("The AI request timed out. Your progress is saved.",
+                "Az AI-kérés túllépte az időkorlátot. Az eddigi eredmények megmaradtak.")
             "official_provider_error","official_provider_request_failed" -> t("The AI request failed.","Az AI-kérés sikertelen volt.")
             "session_or_model_unavailable","plan_grant_or_model_missing" ->
                 t("The current session or selected model is unavailable.","A munkamenet vagy a kiválasztott modell nem érhető el.")

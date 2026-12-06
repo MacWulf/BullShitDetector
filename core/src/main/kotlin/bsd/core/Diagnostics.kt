@@ -15,7 +15,7 @@ enum class DiagnosticEvent(val detail: Boolean = false) {
     PROVIDER_REQUEST_START(true), PROVIDER_REQUEST_END(true),
     SDK_STREAM(true), SDK_SEARCH(true), SDK_ANSWER(true), SDK_CITATION_INPUT(true),
     SDK_CITATION_MATCH(true), SDK_CITATION_REJECT(true), SDK_CITATION_PART_DONE(true), IDENTIFICATION_CANDIDATES(true),
-    OAUTH_EXCHANGE_CAUSE, EXCHANGE_AWAITING_APP(true), STRUCTURED_REPLY_REJECTED, CLAIM_RESEARCH_INCONCLUSIVE
+    OAUTH_EXCHANGE_CAUSE, EXCHANGE_AWAITING_APP(true), STRUCTURED_REPLY_REJECTED, CLAIM_RESEARCH_INCONCLUSIVE, PROVIDER_TIMEOUT
 }
 
 typealias DiagnosticSink = (DiagnosticEvent, Int, Int, Int) -> Unit
@@ -45,6 +45,7 @@ object Diagnostics {
             "server_bad_request" -> DiagnosticEvent.PROVIDER_BAD_REQUEST
             "server_not_found" -> DiagnosticEvent.PROVIDER_NOT_FOUND
             "server_unprocessable" -> DiagnosticEvent.PROVIDER_UNPROCESSABLE
+            "provider_timeout" -> DiagnosticEvent.PROVIDER_TIMEOUT
             "official_provider_error", "official_provider_request_failed" -> DiagnosticEvent.PROVIDER_REQUEST_FAILED
             else -> null
         }

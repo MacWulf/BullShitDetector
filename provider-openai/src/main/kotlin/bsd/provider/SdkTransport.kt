@@ -100,19 +100,27 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
         }
         throw ProviderFailure(kind,reason)
     } catch(e:Exception) {
-        // No exception body is logged: service errors may contain request content.
-        val kind=when(e.javaClass.simpleName) {
-            "UnauthorizedException","PermissionDeniedException" -> FailureKind.AUTH
-            "RateLimitException" -> FailureKind.QUOTA
-            "OpenAIIOException","SocketTimeoutException","IOException","ConnectException","InternalServerException" -> FailureKind.NETWORK
-            else -> FailureKind.INVALID_RESPONSE
-        }
-        val reason=when(e.javaClass.simpleName) {
-            "BadRequestException" -> "server_bad_request"
-            "NotFoundException" -> "server_not_found"
-            "UnprocessableEntityException" -> "server_unprocessable"
-            else -> "official_provider_request_failed"
-        }
-        throw ProviderFailure(kind,reason)
+        throw classifySdkException(e)
     }
+}
+
+// Keep the SDK type boundary, and never propagate exception text to logs or the UI.
+internal fun classifySdkException(e:Exception):ProviderFailure {
+    val type=e.javaClass.simpleName
+    when(type) {
+        "UnauthorizedException","PermissionDeniedException" -> return ProviderFailure(FailureKind.AUTH,"official_provider_request_failed")
+        "RateLimitException" -> return ProviderFailure(FailureKind.QUOTA,"official_provider_request_failed")
+        "BadRequestException" -> return ProviderFailure(FailureKind.INVALID_RESPONSE,"server_bad_request")
+        "NotFoundException" -> return ProviderFailure(FailureKind.INVALID_RESPONSE,"server_not_found")
+        "UnprocessableEntityException" -> return ProviderFailure(FailureKind.INVALID_RESPONSE,"server_unprocessable")
+    }
+    val causes=generateSequence<Throwable>(e) { it.cause }.take(8).toList()
+    causes.filterIsInstance<CancellationException>().firstOrNull()?.let { throw it }
+    // OkHttp's whole-call deadline uses InterruptedIOException with the fixed text "timeout".
+    val timedOut=causes.any { it is java.net.SocketTimeoutException || it is java.util.concurrent.TimeoutException ||
+        (it is java.io.InterruptedIOException && it.message=="timeout") }
+    if(timedOut) return ProviderFailure(FailureKind.NETWORK,"provider_timeout")
+    val kind=if(type=="InternalServerException" || causes.any { it is java.io.IOException ||
+            it.javaClass.name=="com.openai.errors.OpenAIIoException" }) FailureKind.NETWORK else FailureKind.INVALID_RESPONSE
+    return ProviderFailure(kind,"official_provider_request_failed")
 }

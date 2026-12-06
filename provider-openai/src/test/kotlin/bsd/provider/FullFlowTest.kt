@@ -46,7 +46,7 @@ private class Fake:OfficialResponsesTransport {
     val webFlags=mutableListOf<Boolean>()
     private val responses=java.util.ArrayDeque<() -> CompletedResponse>()
     fun response(text:String,citations:Set<RetrievedCitation> = verified, web:Boolean=true) { responses.add { CompletedResponse(text,citations,true,web) } }
-    fun failure(kind:FailureKind){responses.add { throw ProviderFailure(kind,"fixture") }}
+    fun failure(kind:FailureKind,reason:String="fixture"){responses.add { throw ProviderFailure(kind,reason) }}
     override suspend fun grant(accountId:String)=if(granted) PlanGrant(code,code,setOf("resource.invoke","chatgpt.tokens.use.direct"),setOf(code)) else null
     override suspend fun complete(accountId:String,model:String,instructions:String,data:String,photoId:String?,web:Boolean):CompletedResponse {
         count++; webFlags.add(web); if(photoId!=null)photoCalls++; return responses.removeFirst().invoke()
@@ -60,6 +60,31 @@ private suspend fun exec(s:MemoryStore,f:Fake,session:SessionPort=active) {
     Analyze(s,session,OpenAiResearchAdapter(f,{200}),EmptyKnowledge,DecisionEngine(),{200}).execute(code,code)
 }
 class FullFlowTest {
+@Test fun wrappedTimeoutAfterFirstClaimPausesAndResumesSameJob() = runBlocking {
+    val s=state()
+    val f=Fake()
+    val claims=(1..8).map { makeClaim("Fixture claim "+it) }.sortedBy { it.id }
+    f.response(idBody())
+    f.response(claimsBody(claims))
+    f.response(researchBody(claims[0]))
+    val failure=classifySdkException(IllegalStateException(java.io.InterruptedIOException("timeout")))
+    f.failure(failure.kind,failure.message!!)
+    exec(s,f)
+    check(s.job.stage==JobStage.PAUSED_NETWORK && s.job.message=="provider_timeout")
+    val saved=s.job.findings.single()
+    claims.drop(1).forEach { f.response(researchBody(it)) }
+    exec(s,f)
+    check(s.job.stage==JobStage.COMPLETE && s.job.findings.size==8 && s.job.findings.first()==saved)
+    check(f.count==11) // identification, extraction, 8 successful requests, 1 timeout
+}
+@Test fun transportClassificationDoesNotReuseExceptionText() {
+    val socket=classifySdkException(IllegalStateException(java.net.SocketTimeoutException("private text")))
+    check(socket.kind==FailureKind.NETWORK && socket.message=="provider_timeout")
+    val io=classifySdkException(IllegalStateException(java.net.ConnectException("private text")))
+    check(io.kind==FailureKind.NETWORK && io.message=="official_provider_request_failed")
+    val badData=classifySdkException(IllegalArgumentException("timeout"))
+    check(badData.kind==FailureKind.INVALID_RESPONSE && badData.message=="official_provider_request_failed")
+}
 @Test fun auditedResponsesToReportMatrix() = runBlocking {
     for(kind in InputKind.entries){
         val s=state(kind);val f=Fake()

@@ -25,3 +25,23 @@ Próbáld külön: hiányzó metaadat; másik üzenethez/részhez tartozó esem�
 
 ## Reuse
 A meglévő BSD-52 DiagnosticJournal és Android export, az OpenAI Java SDK típusos eseményei és a meglévő Plan Flow automatizálás maradnak. Nem kerül be új hálózati logger, második napló vagy hitelesítési réteg.
+
+## Request deadline: 8-claim live incident
+
+The second claim request ended at the exact 120-second client deadline:
+977 typed stream events, 7 completed search events, no terminal event, and no
+completed output message. Only the first finding was saved. No source was
+accepted from the interrupted response. Prior builds reported a generic
+provider failure; the historic log does not contain the exception type.
+
+Reuse the installed SDK transport and its chained IO cause, and use the
+existing Android WorkManager network retry/backoff path. Recognized timeout
+causes now map to PAUSED_NETWORK and the fixed PROVIDER_TIMEOUT diagnostic;
+other IO, auth, quota and invalid-response paths keep their distinct handling.
+Do not infer a timeout from elapsed duration alone; no provider bodies or
+exception text reach storage. The existing per-request deadline is unchanged.
+
+Regression: eight fixture claims, typed/wrapped transport timeout after the
+first, then successful resume without re-running the saved verdict. Live
+incident observed separately; the regression does not claim to reproduce the
+provider failure on demand.
