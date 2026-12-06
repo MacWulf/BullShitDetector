@@ -12,3 +12,6 @@ The first disposable Android app established owner-reported PASS for the synthet
 2. Force-stop and relaunch. Check that the signed-in state and local report persist and a second inference succeeds without browser/login. Repeat after access expiry to prove rotation in the real device build.
 3. Denial: no plan analysis. Check disconnect, temporary network loss, limits, and local sign-out separately; no retries that spend against an unintended billing path. For production, add the documented remote logout behavior and account management UX.
 4. Verify the default Debug APK is still synthetic and Release stays closed. No merge or distribution based only on CI, fixtures or the old prototype result.
+
+## Separate diagnostic installation
+The private variant uses package `hu.macwulf.bullshitdetector.plandiagnostics` and launcher name **BullShitDetector • Plan Diagnostics**. It installs alongside the original `hu.macwulf.bullshitdetector.planpreview`, demo, and probe; never uninstall or reuse credentials from any of them. The real UI shows a redacted category and analysis step for known failures. This is diagnostic only until the live fault is identified, corrected, and retested on-device. The new package needs its own user-initiated sign-in.
