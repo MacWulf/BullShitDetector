@@ -63,7 +63,7 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
                 val result=sdk.complete(c.accessToken,model,instructions,data,photoId?.let(photoData),web,::trace)
                 if (web) Diagnostics.record(DiagnosticEvent.WEB_EVIDENCE,
                     result.completedSearchEvents, result.completedFinalSearches, result.citations.size)
-                CompletedResponse(result.text,result.citations.map{RetrievedCitation(it.key,it.value)}.toSet(),true,result.usedWeb)
+                CompletedResponse(result.text,result.citations.map{RetrievedCitation(it.key,it.value)}.toSet(),true,result.usedWeb,result.evidenceLabels)
             }
             outcome=1
             return response
@@ -81,7 +81,8 @@ class SdkTransport(private val credentials:OAuthCredentialPort,private val photo
         Diagnostics.record(DiagnosticEvent.SDK_ANSWER,t.answerKind,t.doneAnnotations,t.finalAnnotations)
         Diagnostics.record(DiagnosticEvent.SDK_CITATION_INPUT,t.streamAnnotations,t.streamUrls,t.malformed)
         Diagnostics.record(DiagnosticEvent.SDK_CITATION_MATCH,t.streamMatched,t.accepted,t.capped)
-        Diagnostics.record(DiagnosticEvent.SDK_CITATION_REJECT,t.rejectedSpan,t.rejectedUrl,t.unmappedEvents)
+        Diagnostics.record(DiagnosticEvent.SDK_CITATION_REJECT,t.rejectedSpan,t.rejectedUrl)
+        Diagnostics.record(DiagnosticEvent.SDK_CITATION_PART_DONE,t.finishedPartAnnotations)
     }
     private suspend fun <T> providerCall(block:()->T):T = try {
         runInterruptible(Dispatchers.IO){block()}

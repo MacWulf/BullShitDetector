@@ -111,6 +111,28 @@ public class PlanSdkTest {
             assertTrue(PlanSdk.readResult(List.of(done,terminal(changed)).iterator()).citations.isEmpty());
         }
     }
+    @Test public void finishedPartMustMatchFinalItemIndexAndText() throws Exception {
+        String annotated=MESSAGE.substring(MESSAGE.indexOf("[{\"type\":\"output_text\"")+1,MESSAGE.lastIndexOf(']'));
+        String prefix="{\"type\":\"response.content_part.done\",\"sequence_number\":2,\"output_index\":0,\"content_index\":0,\"item_id\":\"msg_fixture\",\"part\":";
+        var done=read(prefix+annotated+"}");
+        var trace=new PlanSdk.Trace();
+        assertEquals(1,PlanSdk.readResult(List.of(done,terminal(NO_SOURCE)).iterator(),trace).citations.size());
+        assertEquals(1,trace.finishedPartAnnotations);
+        assertTrue(PlanSdk.readResult(List.of(done,terminal(NO_SOURCE.replace("msg_fixture","msg_other"))).iterator()).citations.isEmpty());
+        assertTrue(PlanSdk.readResult(List.of(done,terminal(NO_SOURCE.replace("\"fixture\"","\"different\""))).iterator()).citations.isEmpty());
+        assertTrue(PlanSdk.readResult(List.of(read(prefix.replace("\"content_index\":0","\"content_index\":1")+annotated+"}"),terminal(NO_SOURCE)).iterator()).citations.isEmpty());
+    }
+    @Test public void labelIsOnlyBoundByAValidatedInlineCitationOnTheSameEvidenceLine() throws Exception {
+        String text="E1: verified\nE2: unverified\n```json\n{}\n```";
+        String answer=NO_SOURCE.replace("\"fixture\"",ObjectMappers.jsonMapper().writeValueAsString(text));
+        String shape="{\"type\":\"response.output_text.annotation.added\",\"sequence_number\":1,\"annotation_index\":0,\"output_index\":0,\"content_index\":0,\"item_id\":\"msg_fixture\",\"annotation\":{\"type\":\"url_citation\",\"start_index\":4,\"end_index\":12,\"url\":\"https://example.com/\",\"title\":\"Example\"}}";
+        var valid=PlanSdk.readResult(List.of(read(shape),terminal(answer)).iterator());
+        assertEquals(java.util.Map.of("E1","https://example.com/"),valid.evidenceLabels);
+        var ambiguous=PlanSdk.readResult(List.of(read(shape),read(shape.replace("example.com","example.org")),terminal(answer)).iterator());
+        assertTrue(ambiguous.evidenceLabels.isEmpty());
+        assertEquals(2,ambiguous.citations.size());
+        assertTrue(PlanSdk.readResult(List.of(terminal(answer)).iterator()).evidenceLabels.isEmpty());
+    }
     @Test public void interruptedStreamStillReportsWhatWasRead() throws Exception {
         var t=new PlanSdk.Trace();
         assertEquals("stream_not_completed",assertThrows(PlanSdk.Failed.class,

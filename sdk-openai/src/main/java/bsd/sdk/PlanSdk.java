@@ -25,7 +25,7 @@ public final class PlanSdk {
         public int events, doneMessages, finalMessages, searchEvents, finalSearches;
         public int streamAnnotations, streamUrls, finalAnnotations, doneAnnotations;
         public int streamMatched, rejectedSpan, rejectedUrl, malformed, accepted, capped;
-        public int answerKind, terminal, unmappedEvents; // answer: 0 none, 1 unspecified, 2 explicit final; terminal: 0 missing, 1 complete, 2 failed, 3 incomplete
+        public int answerKind, terminal, finishedPartAnnotations; // answer: 0 none, 1 unspecified, 2 explicit final; terminal: 0 missing, 1 complete, 2 failed, 3 incomplete
     }
     public static final class Result {
         public final String text;
@@ -33,11 +33,17 @@ public final class PlanSdk {
         public final boolean usedWeb;
         public final int completedSearchEvents;
         public final int completedFinalSearches;
+        public final Map<String,String> evidenceLabels;
         public Result(String text, Map<String,String> citations, int completedSearchEvents, int completedFinalSearches) {
+            this(text,citations,completedSearchEvents,completedFinalSearches,Map.of());
+        }
+        Result(String text, Map<String,String> citations, int completedSearchEvents, int completedFinalSearches,
+               Map<String,String> evidenceLabels) {
             this.text=text; this.citations=citations;
             this.completedSearchEvents=completedSearchEvents;
             this.completedFinalSearches=completedFinalSearches;
             this.usedWeb=completedSearchEvents>0 || completedFinalSearches>0;
+            this.evidenceLabels=Map.copyOf(evidenceLabels);
         }
     }
     public static final class Failed extends RuntimeException {
@@ -113,6 +119,7 @@ public final class PlanSdk {
         int streamSearches=0;
         var doneMessages=new TreeMap<Long,ResponseOutputMessage>();
         var annotations=new LinkedHashMap<ContentKey,List<Citation>>();
+        var finishedParts=new LinkedHashMap<ContentKey,ResponseOutputText>();
         long count=0;
         int totalAnnotations=0;
         while(events.hasNext()) {
@@ -120,7 +127,6 @@ public final class PlanSdk {
             if(++count>250000) throw new Failed("stream_limit");
             var event=events.next();
             trace.events++;
-            if(event._json().isPresent()) trace.unmappedEvents++;
             if(event.failed().isPresent()) {
                 trace.terminal=2;
                 var error=event.failed().get().response().error();
@@ -134,6 +140,14 @@ public final class PlanSdk {
                 trace.doneMessages++;
                 if(doneMessages.size()<256) doneMessages.put(item.outputIndex(),message); else trace.capped++;
             });
+            var partDone=event.contentPartDone().orElse(null);
+            if(partDone!=null && finishedParts.size()<128) try {
+                var part=partDone.part().outputText().orElse(null);
+                if(part!=null && part.text().length()<=500_000 && part.annotations().size()<=4096) {
+                    for(var a:part.annotations()) if(a.urlCitation().isPresent()) trace.finishedPartAnnotations++;
+                    if(!part.annotations().isEmpty()) finishedParts.put(new ContentKey(partDone.itemId(),partDone.contentIndex()),part);
+                }
+            } catch(RuntimeException ignored) { trace.malformed++; }
             var added=event.outputTextAnnotationAdded().orElse(null);
             if(added!=null) {
                 trace.streamAnnotations++;
@@ -187,6 +201,7 @@ public final class PlanSdk {
         trace.answerKind=finalPhase?2:1;
         var earlier=completedItems.get(chosen.id());
         StringBuilder output=new StringBuilder(); Map<String,String> citations=new LinkedHashMap<>();
+        Map<String,String> labels=new LinkedHashMap<>();
         long contentIndex=0;
         for(var part:chosen.content()) {
             if(part.refusal().isPresent()) throw new Failed("model_refusal");
@@ -194,7 +209,10 @@ public final class PlanSdk {
             if(t!=null) {
                 output.append(t.text());
                 if(output.length()>500_000) throw new Failed("output_limit");
-                addAnnotations(citations,t,trace);
+                boolean afterJson=output.substring(0,output.length()-t.text().length()).contains("```");
+                addAnnotations(citations,labels,t,afterJson,trace);
+                var finished=finishedParts.get(new ContentKey(chosen.id(),contentIndex));
+                if(finished!=null && finished.text().equals(t.text())) addAnnotations(citations,labels,finished,afterJson,trace);
                 // A completion summary can omit annotations. Reuse earlier typed metadata only
                 // for the same completed message, part and exact text, never on a changed answer.
                 if(earlier!=null && earlier!=chosen && ResponseOutputMessage.Status.COMPLETED.equals(earlier.status())
@@ -202,19 +220,20 @@ public final class PlanSdk {
                     && contentIndex < earlier.content().size()) {
                     try {
                         var same=earlier.content().get((int)contentIndex).outputText().orElse(null);
-                        if(same!=null && same.text().equals(t.text())) addAnnotations(citations,same,trace);
+                        if(same!=null && same.text().equals(t.text())) addAnnotations(citations,labels,same,afterJson,trace);
                     } catch(RuntimeException ignored) { trace.malformed++; }
                 }
                 for(var c:annotations.getOrDefault(new ContentKey(chosen.id(),contentIndex),List.of())) {
                     trace.streamMatched++;
-                    putCitation(citations,c.url(),c.title(),c.start(),c.end(),t.text().length(),trace);
+                    putCitation(citations,labels,c.url(),c.title(),c.start(),c.end(),t.text(),afterJson,trace);
                 }
             }
             contentIndex++;
         }
         if(output.toString().isBlank()) throw new Failed("empty_structured_output");
         trace.accepted=citations.size();
-        return new Result(output.toString(),citations,streamSearches,finalSearches);
+        labels.values().removeIf(String::isEmpty);
+        return new Result(output.toString(),citations,streamSearches,finalSearches,labels);
     }
 
     private static int urlAnnotations(ResponseOutputMessage message) {
@@ -227,18 +246,34 @@ public final class PlanSdk {
         }
         return urls;
     }
-    private static void addAnnotations(Map<String,String> citations, ResponseOutputText t, Trace trace) {
+    private static void addAnnotations(Map<String,String> citations, Map<String,String> labels,
+                                       ResponseOutputText t, boolean afterJson, Trace trace) {
         for(var annotation:t.annotations()) try {
-            annotation.urlCitation().ifPresent(c->putCitation(citations,c.url(),c.title(),c.startIndex(),c.endIndex(),t.text().length(),trace));
+            annotation.urlCitation().ifPresent(c->putCitation(citations,labels,c.url(),c.title(),c.startIndex(),c.endIndex(),t.text(),afterJson,trace));
         } catch(RuntimeException ignored) { trace.malformed++; }
     }
-    private static void putCitation(Map<String,String> cites,String url,String title,long start,long end,int size,Trace trace) {
-        if(start<0 || end<=start || end>size) { trace.rejectedSpan++; return; }
+    private static final java.util.regex.Pattern LABEL=java.util.regex.Pattern.compile("^\\s*(E[1-9][0-9]?):\\s+");
+    private static void putCitation(Map<String,String> cites,Map<String,String> labels,String url,String title,
+                                    long start,long end,String text,boolean afterJson,Trace trace) {
+        if(start<0 || end<=start || end>text.length()) { trace.rejectedSpan++; return; }
         if(url.length()>2048 || title.length()>2048) { trace.rejectedUrl++; return; }
         if(cites.size()>=4096) { trace.capped++; return; }
         try {
             var uri=java.net.URI.create(url);
-            if("https".equals(uri.getScheme()) && uri.getHost()!=null && uri.getUserInfo()==null) cites.putIfAbsent(url,title);
+            if("https".equals(uri.getScheme()) && uri.getHost()!=null && uri.getUserInfo()==null) {
+                cites.putIfAbsent(url,title);
+                if(!afterJson) {
+                    int fence=text.indexOf("```");
+                    if(fence>=0 && end>fence) return;
+                    int lineStart=text.lastIndexOf('\n',(int)start-1)+1;
+                    int lineEnd=text.indexOf('\n',(int)start);
+                    if(lineEnd<0) lineEnd=text.length();
+                    if(end>lineEnd) return;
+                    var matcher=LABEL.matcher(text.substring(lineStart,lineEnd));
+                    if(matcher.find() && start>=lineStart+matcher.end())
+                        labels.merge(matcher.group(1),url,(a,b)->a.equals(b)?a:"");
+                }
+            }
             else trace.rejectedUrl++;
         } catch(IllegalArgumentException ignored) { trace.rejectedUrl++; }
     }
