@@ -27,8 +27,10 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
     private suspend fun call(context:ResearchContext,model:String,instructions:String,data:String,photoId:String?=null,web:Boolean=true):CompletedResponse {
         if(transport.grant(context.accountId)?.permits(model)!=true) throw ProviderFailure(FailureKind.AUTH,"plan_grant_or_model_missing")
         val response=transport.complete(context.accountId,model,policy+"\n"+instructions,data,photoId,web)
-        if(!response.completed || response.text.length>500_000 || (web && !response.usedWeb))
-            throw ProviderFailure(FailureKind.INVALID_RESPONSE,"incomplete_or_missing_search")
+        if(!response.completed || response.text.length>500_000)
+            throw ProviderFailure(FailureKind.INVALID_RESPONSE,"incomplete_response")
+        if(web && !response.usedWeb)
+            throw ProviderFailure(FailureKind.INVALID_RESPONSE,"missing_web_search")
         return response
     }
     private inline fun <reified T> parse(text:String):T = try {json.decodeFromString<T>(text)}
