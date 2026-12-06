@@ -64,6 +64,25 @@ def wait_node(label, pred):
     return next(n for n in ns if pred(n))
 
 
+def is_detail_toggle(n):
+    return (
+        n.get("package") == PACKAGE
+        and (n.get("resource-id") or "").split("/")[-1] == "bsd_diagnostics_detail"
+        and n.get("checkable") == "true"
+        and n.get("enabled") == "true"
+    )
+
+
+def detail_control(state):
+    ns = wait_nodes("Detailed events control checked=" + state, lambda ns: any(
+        is_detail_toggle(n) and n.get("checked") == state for n in ns
+    ))
+    matches = [n for n in ns if is_detail_toggle(n)]
+    assert len(matches) == 1, f"Expected one diagnostics switch, found {len(matches)}"
+    assert matches[0].get("checked") == state
+    return matches[0]
+
+
 def settings():
     assert "Status: ok" in adb("shell", "am", "start", "-W", "-n", PACKAGE + "/bsd.app.MainActivity")
     click(node("Settings"))
@@ -115,15 +134,11 @@ def main():
     first = export(evidence, "plan-first")
     assert "detailed=false" in first and "|APP_STARTED|" in first, first
     print("PASS exact private APK: Downloads export", flush=True)
-    ns = snapshot()
-    switches = [n for n in ns if n.get("class")=="android.widget.Switch"]
-    assert len(switches)==1, [n.get("text") for n in ns]
-    assert switches[0].get("checked") == "false"
-    click(switches[0])
-    wait_node("Detailed events enabled", lambda n: n.get("class") == "android.widget.Switch" and n.get("checked") == "true")
+    click(detail_control("false"))
+    detail_control("true")
     adb("shell", "am", "force-stop", PACKAGE)
     settings()
-    wait_node("Detailed events still enabled", lambda n: n.get("class") == "android.widget.Switch" and n.get("checked") == "true")
+    detail_control("true")
     second = export(evidence, "plan-reopened")
     assert "detailed=true" in second and "|SESSION_MISSING|" in second, second
     assert {line for line in first.splitlines() if "|APP_STARTED|" in line}.issubset(second.splitlines())

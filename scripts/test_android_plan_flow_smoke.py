@@ -13,6 +13,17 @@ DOWNLOADS = '<node text="Downloads" resource-id="com.google.android.documentsui:
 
 
 class PickerTest(unittest.TestCase):
+    def test_detail_identity_is_not_the_android_class_name(self):
+        node = ET.Element("node", {
+            "package": smoke.PACKAGE, "class": "android.view.View",
+            "resource-id": "bsd_diagnostics_detail", "checkable": "true", "enabled": "true", "checked": "false",
+        })
+        self.assertTrue(smoke.is_detail_toggle(node))
+        node.set("checked", "true")
+        self.assertTrue(smoke.is_detail_toggle(node))
+        node.set("resource-id", "")
+        self.assertFalse(smoke.is_detail_toggle(node))
+
     def test_api35_capture(self):
         save = ET.fromstring(SAVE)
         root = ET.fromstring(DOWNLOADS)

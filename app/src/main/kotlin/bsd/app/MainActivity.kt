@@ -9,15 +9,21 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -339,12 +345,11 @@ class MainActivity:ComponentActivity() {
                     Text(c.t("Diagnostics","Diagnosztika"),style=MaterialTheme.typography.titleLarge)
                     Text(c.t("The last 128 events from up to 7 days stay on the device. Nothing is sent automatically.",
                         "Legfeljebb 128 esemény marad helyben, maximum 7 napig. Az app nem küldi el automatikusan."))
-                    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Switch(checked=diagnosticDetail,onCheckedChange={
-                            graph.diagnostics.setDetailed(it); diagnosticDetail=it
-                        })
-                        Text(c.t("Detailed events","Részletes események"))
-                    }
+                    DiagnosticDetailToggle(
+                        checked=diagnosticDetail,
+                        label=c.t("Detailed events","Részletes események"),
+                        onCheckedChange={ graph.diagnostics.setDetailed(it); diagnosticDetail=it },
+                    )
                     OutlinedButton(onClick={
                         try { exportDiagnostics.launch("bsd-diagnostics.txt") }
                         catch (_: Exception) {
@@ -386,3 +391,19 @@ class MainActivity:ComponentActivity() {
     }
 }
 
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable private fun DiagnosticDetailToggle(checked:Boolean,label:String,onCheckedChange:(Boolean)->Unit) {
+    // One labelled accessible control: the surrounding text and the switch toggle the same value.
+    Row(
+        modifier=Modifier.fillMaxWidth()
+            .semantics { testTagsAsResourceId=true }
+            .testTag("bsd_diagnostics_detail")
+            .toggleable(value=checked,role=Role.Switch,onValueChange=onCheckedChange),
+        verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(12.dp),
+    ) {
+        Switch(checked=checked,onCheckedChange=null)
+        Text(label)
+    }
+}
