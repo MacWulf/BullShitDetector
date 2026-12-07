@@ -1,0 +1,3 @@
+# BSD-69: extract a checkable fact from mixed copy
+
+The BSD-68 follow-up showed a separate extraction failure: an objective nutrition assertion and a taste slogan were treated as one claim. The scope check accepted the cited evidence, but the model returned NO_EVIDENCE for the combined sentence. Reuse the same extraction/verification calls; extract each independent claim using the shortest exact source fragment that preserves material qualifiers, units and basis. Omit subjective preference, not the verifiable fact next to it. Do not hardcode a brand, add new providers, or change the deterministic verdict fallback.

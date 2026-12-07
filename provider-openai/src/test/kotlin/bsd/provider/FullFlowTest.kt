@@ -169,6 +169,23 @@ private suspend fun runEvidenceCase(
     check(result.primaryIssue==ClaimIssue.MISLEADING_IMPLICATION && result.verdict==Verdict.MISLEADING)
     check(f.count==3)
 }
+@Test fun factualFragmentFromSloganRemainsCheckableWithItsMaterialBasis() = runBlocking {
+    val sugar=makeClaim("Zero sugar").copy(conditions="as sold, per 100 ml")
+    val f=Fake()
+    f.response(idBody())
+    f.response(claimsBody(listOf(sugar)))
+    val row=evidence(sugar).copy(conditions="original formula, label reports 0 g / 100 mL",
+        source=evidence(sugar).source.copy(kind=SourceKind.MANUFACTURER))
+    f.response(json.encodeToString(ClaimResearchReply(ClaimAssessment.TRUE,"Label confirms the declared value",
+        "",listOf(row),listOf(row.source))))
+    val s=state(InputKind.LINK)
+    exec(s,f)
+    val prompt=f.sentInstructions[1]
+    check("omit the subjective phrase" in prompt && "keep the necessary qualifiers, units and basis" in prompt)
+    val finding=s.job.findings.single()
+    check(f.count==3 && finding.claim.original=="Zero sugar" && finding.claim.conditions==sugar.conditions)
+    check(finding.verdict==Verdict.SUBSTANTIATED)
+}
 @Test fun optionalFieldsDoNotBreakReportOrManufactureSupport() = runBlocking {
     val s=state(InputKind.LINK)
     val f=Fake()
