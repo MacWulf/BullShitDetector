@@ -26,3 +26,5 @@ Intentional adaptations: one active product (no queue UI); Android system camera
   This changes presentation only, not the evidence rules, access or retention.
 
 - BSD-56: show extracted claims immediately in stable ID order. A shared, decorative spinning gear and localized progress text mark pending cards during research. Saved findings replace the progress marker on the same cards. After a stop, unfinished cards show “Not checked”, without a verdict.
+
+- BSD-57: product cards and report headers show the distinct counts of the visible claim badges, not a standalone product verdict. Single results use the bare emoji; empty categories are omitted. An unresolved evaluated finding counts as 💩; a claim without a finding does not count. Partial report remains a separate status.

@@ -59,4 +59,25 @@ class ClaimProgressCardsTest {
         compose.onNodeWithText("\uD83D\uDCA9 Not resolved",useUnmergedTree=true).assertIsDisplayed()
         check(top(first)<top(last))
     }
+
+    @Test fun productCardShowsCountsEvenWhenReportIsPartial() {
+        val product = Product("Fixture","Verdict summary","300 g")
+        val claims = (1..7).map { Claim(product.id,"Claim $it",null,false,Pillar.UNSUPPORTED_CLAIM,
+            "fixture://label",1,"per serving","claim-$it") }
+        val research = Research(emptyList(),emptyList(),Closure.OPEN,"","")
+        val verdicts = listOf(Verdict.MISLEADING,Verdict.CONTRADICTED,Verdict.UNVERIFIABLE,null,
+            Verdict.SUBSTANTIATED,Verdict.SUBSTANTIATED)
+        val results = claims.zip(verdicts).map { (claim,v) -> Finding(claim,v,research,"1",1,decisionReason="") }
+        val job = AnalysisJob("summary","account",ProductInput(InputKind.NAME,"Fixture"),"test","en",1,
+            JobStage.COMPLETE,product,claims,results)
+        val state = mutableStateOf(job.copy(stage=JobStage.RESEARCHING,findings=emptyList()))
+        compose.setContent { MaterialTheme { JobCard(state.value,Copy(false)) {} } }
+        compose.onNodeWithText("4x💩 2x✅",useUnmergedTree=true).assertDoesNotExist()
+        compose.runOnIdle { state.value=job }
+        compose.onNodeWithText("Partial report",useUnmergedTree=true).assertIsDisplayed()
+        compose.onNodeWithText("4x💩 2x✅",useUnmergedTree=true).assertIsDisplayed()
+        compose.onNodeWithText("6 of 7 claims reviewed",useUnmergedTree=true).assertIsDisplayed()
+        compose.runOnIdle { state.value=job.copy(findings=listOf(results[3],results[4])) }
+        compose.onNodeWithText("💩 ✅",useUnmergedTree=true).assertIsDisplayed()
+    }
 }

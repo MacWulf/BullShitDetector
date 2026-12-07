@@ -20,7 +20,7 @@ class ReportPresentationTest {
         assertEquals(ReportCompletion.PARTIAL,en.reportCompletion(job))
         assertEquals("Partial report",en.jobStatus(job))
         assertEquals("Részleges jelentés",hu.jobStatus(job.copy(message="partial")))
-        assertTrue(en.problem(job)!!.contains("No verdict was issued"))
+        assertTrue(en.problem(job)!!.contains("could not be verified or were not checked"))
         assertEquals(ReportCompletion.PARTIAL,en.reportCompletion(job.copy(findings=emptyList())))
         assertEquals("1 of 1 claims reviewed",en.progress(job))
     }
@@ -61,5 +61,17 @@ class ReportPresentationTest {
             en.claimExplanation(Verdict.CONTRADICTED,"validated_refutation"))
         assertEquals("Az állítást nem sikerült igazolni.",hu.claimExplanation(null,"legacy_unknown_code"))
         assertTrue(job.findings.none { it.flagged }) // Claim badge does not change overall report flag.
+    }
+
+    @Test fun verdictSummaryCountsExactlyTheVisibleVerdictIcons() {
+        val verdicts = listOf(Verdict.MISLEADING,Verdict.CONTRADICTED,Verdict.UNVERIFIABLE,null,
+            Verdict.SUBSTANTIATED,Verdict.SUBSTANTIATED)
+        val results = verdicts.mapIndexed { i,v -> finding.copy(claim=claim.copy(canonical="claim$i"),verdict=v) }
+        assertEquals("4x💩 2x✅",en.verdictSummary(results))
+        assertEquals("💩 ✅",hu.verdictSummary(listOf(results[3],results[5])))
+        assertEquals("💩",en.verdictSummary(listOf(results[3])))
+        assertEquals("✅",en.verdictSummary(listOf(results[5])))
+        assertNull(en.verdictSummary(emptyList()))
+        assertEquals("✅",en.verdictSummary(listOf(results[3],results[3].copy(verdict=Verdict.SUBSTANTIATED))))
     }
 }

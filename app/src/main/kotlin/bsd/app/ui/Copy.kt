@@ -15,8 +15,25 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         Verdict.UNVERIFIABLE -> t("Unverifiable","Ellenőrizhetetlen")
         null -> t("Not resolved","Nem lezárt")
     }
+    private val positiveIcon = "✅"
+    private val otherIcon = "💩"
+    private fun isSupported(v: Verdict?) = v == Verdict.SUBSTANTIATED
+
     /** Display policy for already evaluated findings; never changes the evidence verdict. */
-    fun claimBadge(v:Verdict?):String = (if(v==Verdict.SUBSTANTIATED) "\u2705" else "\uD83D\uDCA9") + " " + verdict(v)
+    fun claimBadge(v:Verdict?):String = (if(isSupported(v)) positiveIcon else otherIcon) + " " + verdict(v)
+
+    fun verdictSummary(findings: List<Finding>): String? {
+        // Match the visible item cards: only one result per claim, never infer from a pending claim.
+        val visible = findings.associateBy { it.claim.id }.values
+        val supported = visible.count { isSupported(it.verdict) }
+        fun count(n: Int, icon: String) = when(n) {
+            0 -> null
+            1 -> icon
+            else -> n.toString() + "x" + icon
+        }
+        return listOfNotNull(count(visible.size-supported,otherIcon),count(supported,positiveIcon))
+            .takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
     fun claimExplanation(v:Verdict?,reason:String):String = decision(reason) ?: when(v) {
         Verdict.SUBSTANTIATED -> t("Verified evidence supports the claim.", "Igazolt bizonyíték támasztja alá az állítást.")
         Verdict.CONTRADICTED -> t("Verified evidence contradicts the claim.", "Igazolt bizonyíték cáfolja az állítást.")
@@ -50,8 +67,8 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         if(job.stage==JobStage.COMPLETE) return when (reportCompletion(job)) {
             ReportCompletion.NO_CLAIMS -> t("No checkable claims were found; this is not a positive verdict.",
                 "Nem találtunk ellenőrizhető állítást. Ez nem pozitív minősítés.")
-            ReportCompletion.PARTIAL -> t("Some claims remain unresolved. No verdict was issued for them.",
-                "Néhány állítás ellenőrzése nem zárult le. Ezekhez nincs minősítés.")
+            ReportCompletion.PARTIAL -> t("Some claims could not be verified or were not checked. Open the claims for details.",
+                "Néhány állítást nem sikerült igazolni, vagy nem ellenőriztünk. A részleteket az állításoknál találod.")
             else -> null
         }
         if(!job.stage.canRetry) return null

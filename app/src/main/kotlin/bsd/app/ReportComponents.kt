@@ -30,6 +30,11 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
     listOfNotNull(brand,name,p.variant.trim()).filter { it.isNotBlank() }.joinToString(" ")
 } ?: if(j.input.kind==InputKind.PHOTO) c.t("Photo","Fotó") else j.input.value
 
+@Composable private fun ProductVerdictSummary(j: AnalysisJob, c: Copy) {
+    val summary = remember(j.findings) { c.verdictSummary(j.findings) } ?: return
+    StatusBadge(summary, Color(0xFF475D76))
+}
+
 @Composable private fun JobStatus(j:AnalysisJob,c:Copy) {
     val tint=when(c.reportCompletion(j)) {
         ReportCompletion.PARTIAL, ReportCompletion.NO_CLAIMS -> Color(0xFF79500E)
@@ -44,7 +49,8 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),
         border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text((if(j.flagged) "💩 " else "")+productTitle(j,c),style=MaterialTheme.typography.titleMedium)
+            Text(productTitle(j,c),style=MaterialTheme.typography.titleMedium)
+            ProductVerdictSummary(j,c)
             JobStatus(j,c)
             if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) LinearProgressIndicator(Modifier.fillMaxWidth())
             c.progress(j)?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
@@ -67,7 +73,8 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text((if(j.flagged) "💩 " else "")+productTitle(j,c),style=MaterialTheme.typography.headlineSmall)
+            Text(productTitle(j,c),style=MaterialTheme.typography.headlineSmall)
+            ProductVerdictSummary(j,c)
             JobStatus(j,c)
             c.problem(j)?.let { Text(it,style=MaterialTheme.typography.bodyMedium) }
             c.progress(j)?.let { Text(it,style=MaterialTheme.typography.labelLarge) }
