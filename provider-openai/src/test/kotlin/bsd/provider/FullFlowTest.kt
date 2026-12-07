@@ -32,7 +32,9 @@ private fun claimsBody(cs:List<Claim>)=buildJsonObject {
 private fun evidence(c:Claim)=Source(source,"Fixture source",100,SourceKind.INDEPENDENT_TEST,"Fixture excerpt",source).let { s ->
     Evidence(c.id,product.id,s,Direction.SUPPORT,EvidenceKind.PRODUCT_SPEC,true,true,true,true,"fixture","fixture uncertainty")
 }
-private fun researchBody(c:Claim)=evidence(c).let { e -> json.encodeToString(Research(listOf(e),listOf(e.source),Closure.SUFFICIENT,"fixture reasoning","fixture uncertainty")) }
+private fun researchBody(c:Claim,category: ClaimAssessment=ClaimAssessment.TRUE)=evidence(c).let { e ->
+    json.encodeToString(ClaimResearchReply(category,"fixture reasoning","fixture uncertainty",listOf(e),listOf(e.source)))
+}
 private class MemoryStore(var job:AnalysisJob):JobStore {
     override fun observe(account:String)=flowOf(listOf(job).filter{it.accountId==account})
     override suspend fun get(account:String,id:String)=job.takeIf{it.accountId==account && it.id==id}
@@ -181,9 +183,8 @@ class FullFlowTest {
     val e=evidence(c1).copy(direction=Direction.NEUTRAL)
     for (ref in listOf(source,"https://example.com/not-attested")) {
         val f=Fake()
-        val note=ClaimObservation(ClaimIssue.OTHER,listOf(ref),"Specific innovative misleading presentation")
-        f.response(json.encodeToString(Research(listOf(e),listOf(e.source),Closure.SUFFICIENT,
-            "fixture reasoning","fixture uncertainty",listOf(note))))
+        f.response(json.encodeToString(ClaimResearchReply(ClaimAssessment.OTHER,
+            "Specific innovative misleading presentation","fixture uncertainty",listOf(e),listOf(e.source),listOf(ref))))
         val result=OpenAiResearchAdapter(f,{200}).research(c1,code,ResearchContext(code,code,"en"))
         val finding=DecisionEngine().evaluate(c1,result.research,200,result.verifiedCitationIds)
         check(finding.primaryIssue==(if(ref==source) ClaimIssue.OTHER else ClaimIssue.NO_EVIDENCE))
@@ -192,6 +193,44 @@ class FullFlowTest {
             check(finding.research.observations.isEmpty())
         }
     }
+}
+@Test fun modelMustReturnOneKnownCategoryAndCannotSetTechnicalStatus() = runBlocking {
+    val context=ResearchContext(code,code,"en")
+    val valid=Json.parseToJsonElement(researchBody(c1)).jsonObject
+    val bad=listOf(
+        valid - "category",
+        valid + ("category" to JsonPrimitive("OPEN")),
+        valid + ("category" to JsonPrimitive("LIMIT")),
+        valid + ("category" to JsonPrimitive("CHECK_NOT_COMPLETED")),
+        valid + ("category" to JsonArray(listOf(JsonPrimitive("TRUE"),JsonPrimitive("REFUTED")))),
+        valid + ("closure" to JsonPrimitive("OPEN")),
+        valid + ("rationale" to JsonPrimitive(" "))
+    )
+    for(fields in bad) {
+        val fake=Fake().apply { response(JsonObject(fields).toString()) }
+        val error=runCatching { OpenAiResearchAdapter(fake,{200}).research(c1,code,context) }.exceptionOrNull()
+        check(error is ProviderFailure && error.kind==FailureKind.INVALID_RESPONSE)
+    }
+    for(category in ClaimAssessment.entries) {
+        val fake=Fake().apply { response(researchBody(c1,category)) }
+        val result=OpenAiResearchAdapter(fake,{200}).research(c1,code,context)
+        val finding=DecisionEngine().evaluate(c1,result.research,200,result.verifiedCitationIds)
+        check(finding.resolved)
+        check((finding.verdict==Verdict.SUBSTANTIATED)==(category==ClaimAssessment.TRUE))
+    }
+}
+@Test fun unsupportedRegulatoryEligibilityIsFinishedAndCannotGetGreenCheck() = runBlocking {
+    val e=evidence(c1)
+    val manufacturer=e.copy(source=e.source.copy(kind=SourceKind.MANUFACTURER),independent=false)
+    val fake=Fake().apply {
+        response(json.encodeToString(ClaimResearchReply(ClaimAssessment.NO_EVIDENCE,
+            "The nutrient claim is known, but the product amount was not independently confirmed.",
+            "Product-specific threshold not verified",listOf(manufacturer),listOf(manufacturer.source))))
+    }
+    val result=OpenAiResearchAdapter(fake,{200}).research(c1,code,ResearchContext(code,code,"en"))
+    val finding=DecisionEngine().evaluate(c1,result.research,200,result.verifiedCitationIds)
+    check(finding.resolved && finding.verdict==Verdict.UNSUBSTANTIATED && finding.flagged)
+    check(finding.research.evidence.isEmpty())
 }
 @Test fun transportClassificationDoesNotReuseExceptionText() {
     val socket=classifySdkException(IllegalStateException(java.net.SocketTimeoutException("private text")))
@@ -254,8 +293,11 @@ class FullFlowTest {
     }
     run {
         val s=state();val f=Fake();f.response(idBody());f.response(claimsBody(listOf(c1)));f.response(researchBody(c1),emptySet())
-        exec(s,f);check(s.job.stage==JobStage.COMPLETE && s.job.message=="partial" && s.job.findings.single().verdict==null)
-        println("PASS missing research citation: partial report, no verdict")
+        exec(s,f)
+        val finding=s.job.findings.single()
+        check(s.job.stage==JobStage.COMPLETE && s.job.message==null && !s.job.canRetry)
+        check(finding.verdict==Verdict.UNSUBSTANTIATED && finding.research.evidence.isEmpty())
+        println("PASS unattested research citation: completed negative, not a technical failure")
     }
     run {
         val s=state();val f=Fake();val sorted=listOf(c1,c2).sortedBy{it.id}

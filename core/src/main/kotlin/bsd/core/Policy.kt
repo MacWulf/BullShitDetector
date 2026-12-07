@@ -39,7 +39,7 @@ object EvidencePolicy {
         }
     }
 }
-class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-3") {
+class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-4") {
     // Research semantics provided by authorized adapter, not raw model JSON. Draft policy, no release approval.
     fun evaluate(claim: Claim, research: Research, now: Long, verifiedCitationIds: Set<String>): Finding {
         require(claim.valid())
@@ -71,18 +71,21 @@ class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-3") {
             .thenBy { it.sourceRefs.sorted().joinToString("|") }).distinctBy { it.issue }
         val flaggedContext = verifiedObservations.filter { it.issue in contextual }
         val mismatch = verifiedObservations.filter { it.issue == ClaimIssue.EVIDENCE_MISMATCH }
+        // Old/synthetic inputs can omit the proposal. Live inputs must validate exactly one.
+        val proposal = research.assessment
+        fun allows(expected: ClaimAssessment) = proposal == null || proposal == expected
         val (verdict, reason) = when {
             !validResearch || research.closure == Closure.OPEN || research.closure == Closure.LIMIT -> null to "research_not_closed"
             research.closure == Closure.INACCESSIBLE -> null to "source_inaccessible"
             conflict -> Verdict.UNVERIFIABLE to "conflicting_evidence"
             research.closure == Closure.CONFLICT && examined.isNotEmpty() && accepted.isNotEmpty() -> Verdict.UNVERIFIABLE to "unresolved_conflict"
-            research.closure == Closure.SUFFICIENT && Direction.REFUTE in directions -> Verdict.CONTRADICTED to "validated_refutation"
-            research.closure == Closure.SUFFICIENT && Direction.MISLEAD in directions && claim.pillar == Pillar.MISLEADING_TRUTH && accepted.any { it.direction == Direction.MISLEAD && (it.comparison?.let(Quantities::misleadingConcentration) ?: false) } ->
+            research.closure == Closure.SUFFICIENT && allows(ClaimAssessment.REFUTED) && Direction.REFUTE in directions -> Verdict.CONTRADICTED to "validated_refutation"
+            research.closure == Closure.SUFFICIENT && allows(ClaimAssessment.MISLEADING_COMPARISON) && Direction.MISLEAD in directions && claim.pillar == Pillar.MISLEADING_TRUTH && accepted.any { it.direction == Direction.MISLEAD && (it.comparison?.let(Quantities::misleadingConcentration) ?: false) } ->
                 Verdict.MISLEADING to "validated_misleading_comparison"
-            research.closure == Closure.SUFFICIENT && flaggedContext.isNotEmpty() -> Verdict.MISLEADING to "validated_contextual_misleading"
-            research.closure == Closure.SUFFICIENT && Direction.SUPPORT in directions -> Verdict.SUBSTANTIATED to "validated_support"
+            research.closure == Closure.SUFFICIENT && flaggedContext.any { proposal == null || it.issue == proposal.issue } -> Verdict.MISLEADING to "validated_contextual_misleading"
+            research.closure == Closure.SUFFICIENT && allows(ClaimAssessment.TRUE) && Direction.SUPPORT in directions -> Verdict.SUBSTANTIATED to "validated_support"
             research.closure in setOf(Closure.SUFFICIENT, Closure.DOCUMENTED_ABSENCE) &&
-                mismatch.isNotEmpty() && Direction.SUPPORT !in directions && Direction.REFUTE !in directions ->
+                allows(ClaimAssessment.EVIDENCE_MISMATCH) && mismatch.isNotEmpty() && Direction.SUPPORT !in directions && Direction.REFUTE !in directions ->
                 Verdict.UNSUBSTANTIATED to "verified_evidence_mismatch"
             research.closure == Closure.DOCUMENTED_ABSENCE && examined.isNotEmpty() && accepted.isEmpty() ->
                 Verdict.UNSUBSTANTIATED to "documented_search_no_support"
@@ -90,11 +93,12 @@ class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-3") {
             // This is a closed evidence gap, not a refutation or a retryable technical failure.
             else -> Verdict.UNSUBSTANTIATED to "completed_search_insufficient_support"
         }
-        val observations = when(reason) {
+        val selectedObservations = when(reason) {
             "validated_refutation", "validated_misleading_comparison", "validated_contextual_misleading" -> flaggedContext
             "verified_evidence_mismatch" -> mismatch
             else -> emptyList()
         }
+        val observations = selectedObservations.filter { proposal == null || it.issue == proposal.issue }
         val inspectedRefs = observations.flatMap { it.sourceRefs }.toSet()
         val inspected = (examined + research.evidence.filter { it.source.citationId in inspectedRefs }
             .map { it.source }).distinctBy { it.citationId }

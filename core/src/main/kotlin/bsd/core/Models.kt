@@ -46,10 +46,18 @@ internal fun stableId(vararg values: String): String {
     NO_EVIDENCE, EVIDENCE_MISMATCH, OVERSTATED, MISLEADING_IMPLICATION, MATERIAL_OMISSION,
     MISLEADING_COMPARISON, MISLEADING_CREDENTIAL, REFUTED, OTHER
 }
+/** One proposal for a completed live check. Technical states are not model choices. */
+@Serializable enum class ClaimAssessment(val issue: ClaimIssue?) {
+    TRUE(null),
+    NO_EVIDENCE(ClaimIssue.NO_EVIDENCE), EVIDENCE_MISMATCH(ClaimIssue.EVIDENCE_MISMATCH),
+    OVERSTATED(ClaimIssue.OVERSTATED), MISLEADING_IMPLICATION(ClaimIssue.MISLEADING_IMPLICATION),
+    MATERIAL_OMISSION(ClaimIssue.MATERIAL_OMISSION), MISLEADING_COMPARISON(ClaimIssue.MISLEADING_COMPARISON),
+    MISLEADING_CREDENTIAL(ClaimIssue.MISLEADING_CREDENTIAL), REFUTED(ClaimIssue.REFUTED), OTHER(ClaimIssue.OTHER)
+}
 @Serializable data class ClaimObservation(val issue: ClaimIssue, val sourceRefs: List<String>, val explanation: String)
 @Serializable data class Research(val evidence: List<Evidence>, val examined: List<Source>,
     val closure: Closure, val rationale: String, val uncertainty: String,
-    val observations: List<ClaimObservation> = emptyList())
+    val observations: List<ClaimObservation> = emptyList(), val assessment: ClaimAssessment? = null)
 @Serializable enum class Verdict { SUBSTANTIATED, MISLEADING, UNSUBSTANTIATED, CONTRADICTED, UNVERIFIABLE }
 @Serializable data class Finding(val claim: Claim, val verdict: Verdict?, val research: Research,
     val ruleVersion: String, val evaluatedAt: Long, val conflict: Boolean = false,
