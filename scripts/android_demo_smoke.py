@@ -42,9 +42,32 @@ def has(nodes, text, count=1):
     return sum(text in (node.get("text") or "") for node in nodes) >= count
 
 
-def tap(text):
-    nodes = wait_nodes(text, lambda nodes: any(n.get("text") == text for n in nodes))
-    node = next(n for n in nodes if n.get("text") == text)
+def scroll_find(label, predicate, *, direction="down", max_swipes=6):
+    """Find a visible node in the current screen or dialog, without timing out on offscreen nodes."""
+    if direction not in {"down", "up"}:
+        raise ValueError(f"Unknown direction: {direction}")
+    for step in range(max_swipes + 1):
+        nodes = wait_nodes("readable UI", bool, timeout=15)
+        found = next((node for node in nodes if predicate(node)), None)
+        if found is not None:
+            return found
+        scrollable = next((node for node in reversed(nodes) if node.get("scrollable") == "true"), None)
+        if step == max_swipes or scrollable is None:
+            visible = [node.get("text") for node in nodes if node.get("text")]
+            raise AssertionError(f"{label} not found after {step} swipes {direction}; visible: {visible}")
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", scrollable.get("bounds", "")))
+        x = (x1 + x2) // 2
+        y_start, y_stop = (y1 + 3 * (y2 - y1) // 4, y1 + (y2 - y1) // 4)
+        if direction == "up":
+            y_start, y_stop = y_stop, y_start
+        adb("shell", "input", "swipe", str(x), str(y_start), str(x), str(y_stop), "400")
+
+
+def tap(text, *, scroll=None):
+    target = lambda n: n.get("text") == text
+    node = scroll_find(text, target, direction=scroll) if scroll else next(
+        n for n in wait_nodes(text, lambda nodes: any(target(n) for n in nodes)) if target(n)
+    )
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
@@ -88,14 +111,15 @@ def main():
             print(f"PASS {kind} input opens report directly, 3/3 findings", flush=True)
             if i == 1:
                 # Each inspected claim uses one of the two icons, with an explicit reason.
-                tap("50% more protein")
+                tap("50% more protein", scroll="down")
                 wait_nodes("claim detail", lambda ns: has(ns, "Explanation") and has(ns, "\U0001f4a9 Misleading"))
-                tap("Synthetic independent fixture")
+                tap("Synthetic independent fixture", scroll="down")
                 wait_nodes("source detail", lambda ns: has(ns, "Source details") and has(ns, "Synthetic source") and not has(ns, "https://example.org/"))
                 adb("shell", "input", "keyevent", "4")
-                wait_nodes("back to claim", lambda ns: has(ns, "Explanation"))
+                wait_nodes("back to claim", lambda ns: any(n.get("text") == "Claim details" for n in ns) and has(ns, "Synthetic independent fixture"))
                 adb("shell", "input", "keyevent", "4")
-                wait_nodes("back to report", lambda ns: has(ns, "Report ready"))
+                scroll_find("top of the report", lambda n: n.get("text") == "Report ready", direction="up")
+                scroll_find("report back button", lambda n: n.get("text") == "Back", direction="up")
                 print("PASS claim and separate source detail, synthetic URL suppressed", flush=True)
         adb("shell", "am", "force-stop", PACKAGE)
         start()

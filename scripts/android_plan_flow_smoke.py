@@ -5,9 +5,10 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 
-from android_demo_smoke import adb, snapshot, wait_nodes
+from android_demo_smoke import adb, scroll_find, snapshot, wait_nodes
 
 PACKAGE = "hu.macwulf.bullshitdetector.planflow"
 DOWNLOAD_DIR = "/sdcard/Download"
@@ -101,7 +102,7 @@ def exported_paths():
 
 def export(evidence, name):
     before = exported_paths()
-    click(node("Export diagnostics"))
+    click(scroll_find("Export diagnostics", lambda n: exact(n, "Export diagnostics"), direction="up"))
     # Wait for the system picker itself. BACK can cancel it, even when IME state looks stale.
     ns = wait_nodes("DocumentsUI with Save", lambda ns: any(save_button(n) for n in ns))
     if not in_downloads(ns):
@@ -109,11 +110,22 @@ def export(evidence, name):
         click(wait_node("Downloads root entry", downloads_root))
         ns = wait_nodes("Downloads root with Save", lambda ns: in_downloads(ns) and any(save_button(n) for n in ns))
     click(next(n for n in ns if save_button(n)))
-    node("Diagnostic report saved.")
-    new_paths = exported_paths() - before
-    assert len(new_paths) == 1, f"Expected exactly one newly saved diagnostics file, found {len(new_paths)}"
-    remote = next(iter(new_paths))
-    value = adb("exec-out", "cat '" + remote + "'")
+    # Document creation may precede the app callback and write. Verify the new file itself.
+    deadline = time.monotonic() + 20
+    value = ""
+    new_paths = set()
+    while time.monotonic() < deadline:
+        new_paths = exported_paths() - before
+        assert len(new_paths) <= 1, f"Expected one new diagnostic file, found {len(new_paths)}"
+        if new_paths:
+            remote = next(iter(new_paths))
+            value = adb("exec-out", "cat '" + remote + "'")
+            if value.startswith("BSD diagnostics v") and "epoch_ms|event|" in value:
+                break
+        time.sleep(0.5)
+    else:
+        raise AssertionError(f"Diagnostics file missing or invalid after Save; new files: {len(new_paths)}")
+    scroll_find("Diagnostic report saved.", lambda n: exact(n, "Diagnostic report saved."))
     (evidence / f"{name}.txt").write_text(value + "\n", encoding="utf-8")
     return value
 
@@ -131,9 +143,19 @@ def main():
     adb("shell", "input", "keyevent", "82")
     settings()
     print("PASS exact private APK: install and Settings without login", flush=True)
+    detail_control("true")
     first = export(evidence, "plan-first")
-    assert "detailed=false" in first and "|APP_STARTED|" in first, first
-    print("PASS exact private APK: Downloads export", flush=True)
+    assert "detailed=true" in first and "|APP_STARTED|" in first, first
+    print("PASS exact private APK: Downloads export (detailed by default)", flush=True)
+    scroll_find("Detailed events", lambda n: is_detail_toggle(n), direction="up")
+    click(detail_control("true"))
+    detail_control("false")
+    adb("shell", "am", "force-stop", PACKAGE)
+    settings()
+    detail_control("false")
+    disabled = export(evidence, "plan-disabled")
+    assert "detailed=false" in disabled, disabled
+    scroll_find("Detailed events", lambda n: is_detail_toggle(n), direction="up")
     click(detail_control("false"))
     detail_control("true")
     adb("shell", "am", "force-stop", PACKAGE)
@@ -143,11 +165,11 @@ def main():
     assert "detailed=true" in second and "|SESSION_MISSING|" in second, second
     assert {line for line in first.splitlines() if "|APP_STARTED|" in line}.issubset(second.splitlines())
     assert second.count("|APP_STARTED|")>=2, second
-    print("PASS exact private APK: persisted events and opt-in after restart", flush=True)
+    print("PASS exact private APK: persisted events and explicit switch changes after restart", flush=True)
     click(node("Clear diagnostics"))
     node("Clear local diagnostics?")
     click(node("Clear"))
-    node("Local diagnostics cleared.")
+    scroll_find("Local diagnostics cleared.", lambda n: exact(n, "Local diagnostics cleared."))
     third=export(evidence,"plan-cleared")
     assert not re.search(r"^\d+\|",third,re.M), third
     print("PASS exact private APK: install, Settings without login, export, persistence, switch, and clear", flush=True)
