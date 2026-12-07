@@ -57,7 +57,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         }
     }
 }
-@Composable internal fun Report(j:AnalysisJob,c:Copy,graph:Graph,fromHistory:Boolean,retryAvailable:Boolean,onRecheck:(()->Unit)?) {
+@Composable internal fun Report(j:AnalysisJob,c:Copy,graph:Graph,fromHistory:Boolean,retryAvailable:Boolean,onRecheck:(()->Unit)?,onNewAnalysis:(()->Unit)?=null) {
     val scope=rememberCoroutineScope()
     var retryBusy by remember(j.id) { mutableStateOf(false) }
     var retryRejected by remember(j.id) { mutableStateOf(false) }
@@ -86,7 +86,6 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
     if(j.simulated) Text(c.t("Synthetic report. Never use as purchasing evidence.","Szimulált jelentés. Vásárlási bizonyítékként nem használható."),color=MaterialTheme.colorScheme.error)
     if(j.stage==JobStage.CLARIFICATION) {
         j.candidates.forEach { p -> OutlinedButton(onClick={scope.launch{graph.confirm(j,p)}}){Text(p.brand+" "+p.name+" "+p.variant)} }
-        if(j.candidates.isEmpty()) Text(c.t("No verified candidate; cancel and provide more details.","Nincs igazolt jelölt; szakítsd meg és adj pontosabb adatot."))
     }
     if(j.canRetry) {
         Button(enabled=retryAvailable && !retryBusy,modifier=Modifier.testTag("retry_analysis"),onClick={
@@ -109,6 +108,12 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
     }
     if(j.stage.occupiesAnalysisSlot) OutlinedButton(onClick={scope.launch {graph.cancel(j)}}){
         Text(c.t("Cancel analysis","Vizsgálat megszakítása"))
+    }
+    if (j.stage==JobStage.NO_PRODUCT) {
+        if(onNewAnalysis!=null) Button(onClick=onNewAnalysis,modifier=Modifier.testTag("new_analysis_after_no_product")) {
+            Text(c.t("Start a new analysis","Új vizsgálat indítása"))
+        }
+        return
     }
     Text(c.t("Absence of a flag is not proof of all claims.","A jelzés hiánya nem igazolja az összes állítást."))
     ClaimCards(j,c) { selectedClaim=it }

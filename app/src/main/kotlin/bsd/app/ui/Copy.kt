@@ -74,6 +74,10 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
 
     // Only fixed diagnoses are exposed, never upstream bodies, inputs, URLs or exception text.
     fun problem(job:AnalysisJob):String? {
+        if (job.stage==JobStage.NO_PRODUCT) return t(
+            "No verified product was found. Start a new analysis with a product name or product page.",
+            "Nem sikerült igazolt terméket azonosítani. Indíts új vizsgálatot terméknévvel vagy termékoldallal.")
+
         if(job.stage==JobStage.COMPLETE) return when (reportCompletion(job)) {
             ReportCompletion.NO_CLAIMS -> t("No checkable claims were found; this is not a positive verdict.",
                 "Nem találtunk ellenőrizhető állítást. Ez nem pozitív minősítés.")
@@ -154,6 +158,7 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         JobStage.PAUSED_QUOTA -> t("Plan limit reached","Keret kimerült")
         JobStage.PAUSED_NETWORK -> t("Network interrupted","Hálózati hiba")
         JobStage.FAILED -> t("Analysis failed","Elemzési hiba")
+        JobStage.NO_PRODUCT -> t("No product identified","Nem azonosítható termék")
         JobStage.CANCELLED -> t("Cancelled","Megszakítva")
     }
 }

@@ -48,6 +48,10 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                 checkSession(job.model)
                 val result = research.identify(job.input, job.model, context)
                 val candidates = result.candidates.filter { it.valid() }.distinctBy { it.id }
+                if (candidates.isEmpty()) {
+                    save(job.copy(stage=JobStage.NO_PRODUCT, candidates=emptyList(), message=null))
+                    return
+                }
                 if (!result.definitive || candidates.size != 1) {
                     save(job.copy(stage=JobStage.CLARIFICATION, candidates=candidates, message="confirm_product"))
                     return

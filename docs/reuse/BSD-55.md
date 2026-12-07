@@ -12,3 +12,9 @@ Compatibility: old PAUSED/FAILED rows are automatically non-blocking; stale work
 Cost: no new services; no background retry requests after a stop.
 Rationale: preserve existing findings and retry only missing work while freeing the new-product entry.
 Approval: owner request recorded in BSD-55, 2026-12-07.
+
+## Follow-up: no verified product
+
+An empty identification result is not actionable clarification. End it as NO_PRODUCT: no verdict, no retry or cancellation, a clear explanation and a fresh-input action. Genuine clarification with at least one verified candidate still reserves the slot. General web articles without an identifiable product as their primary subject should return no candidate, not an incidental advert or mention.
+
+Reuse the shared stage policy and Room admission transaction. Normalize old empty CLARIFICATION records on read and check their normalized state inside admission, so upgrading releases the old slot without deleting history or changing the database schema. New state is appended to preserve existing diagnostic ordinals.

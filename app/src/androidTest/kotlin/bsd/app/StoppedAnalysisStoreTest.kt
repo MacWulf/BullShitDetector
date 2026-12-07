@@ -111,6 +111,29 @@ class StoppedAnalysisStoreTest {
         Unit
     }
 
+    @Test fun legacyEmptyClarificationReleasesSlotButActionableClarificationDoesNot() = runBlocking {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val db=Room.inMemoryDatabaseBuilder(ctx,BsdDatabase::class.java).build()
+        try {
+            val store=RoomJobStore(db)
+            val legacy=job("legacy-article",JobStage.CLARIFICATION).copy(message="confirm_product")
+            val payload=Json { encodeDefaults=true }.encodeToString(legacy)
+            db.jobs().insert(JobRow(legacy.accountId,legacy.id,legacy.stage.name,legacy.createdAt,payload))
+            val recovered=store.observe(legacy.accountId).first().single()
+            check(recovered.stage==JobStage.NO_PRODUCT && recovered.terminal && !recovered.canRetry)
+            val fresh=job("fresh-after-article")
+            check(store.createIfIdle(fresh))
+            check(!store.createIfIdle(job("concurrent")))
+            val awaiting=fresh.copy(stage=JobStage.CLARIFICATION,candidates=listOf(
+                Product("Fixture","Product","Standard",provenance=listOf("https://example.org/product"))))
+            check(store.replace(fresh,awaiting))
+            check(!store.createIfIdle(job("concurrent")))
+            check(store.replace(awaiting,awaiting.copy(stage=JobStage.COMPLETE,candidates=emptyList())))
+            check(store.createIfIdle(job("next")))
+        } finally { db.close() }
+        Unit
+    }
+
     private suspend fun withStore(run: suspend (RoomJobStore) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, BsdDatabase::class.java).build()

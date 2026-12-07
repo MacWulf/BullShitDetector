@@ -17,6 +17,8 @@ interface Jobs {
     @Query("SELECT * FROM jobs WHERE account = :account AND id = :id") suspend fun get(account: String, id: String): JobRow?
     @Query("SELECT EXISTS(SELECT 1 FROM jobs WHERE account = :account AND stage IN (:stages))")
     suspend fun hasActive(account: String, stages: List<String>): Boolean
+    @Query("SELECT * FROM jobs WHERE account = :account AND stage = 'CLARIFICATION'")
+    suspend fun clarificationRows(account: String): List<JobRow>
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insert(row: JobRow)
     @Query("UPDATE jobs SET stage=:stage,payload=:newPayload WHERE account=:account AND id=:id AND payload=:oldPayload")
     suspend fun cas(account: String,id: String,stage: String,oldPayload: String,newPayload: String): Int
@@ -40,11 +42,16 @@ private val codec = Json { encodeDefaults = true; ignoreUnknownKeys = false }
 class RoomJobStore(private val db: BsdDatabase) : JobStore {
     private val dao = db.jobs()
     private fun row(j: AnalysisJob) = JobRow(j.accountId,j.id,j.stage.name,j.createdAt,codec.encodeToString(j))
-    private fun decode(r: JobRow): AnalysisJob = codec.decodeFromString(r.payload)
+    private fun decode(r: JobRow): AnalysisJob = codec.decodeFromString<AnalysisJob>(r.payload).normalizeStoppedIdentification()
+    // Called only inside admission transactions. Empty legacy clarification cannot hold the slot,
+    // but actual work and a clarification with actionable candidates still block another start.
+    private suspend fun hasActive(account: String): Boolean =
+        dao.hasActive(account, JobStage.workerNames) ||
+            dao.clarificationRows(account).any { decode(it).stage.occupiesAnalysisSlot }
     override fun observe(account: String) = dao.watch(account).map { rows -> rows.map(::decode) }
     override suspend fun get(account: String,id: String) = dao.get(account,id)?.let(::decode)
     override suspend fun createIfIdle(job: AnalysisJob): Boolean = db.withTransaction {
-        if (dao.hasActive(job.accountId, JobStage.occupyingNames)) false else { dao.insert(row(job)); true }
+        if (hasActive(job.accountId)) false else { dao.insert(row(job)); true }
     }
     override suspend fun replace(expected: AnalysisJob,next: AnalysisJob): Boolean {
         require(expected.id == next.id && expected.accountId == next.accountId)
@@ -58,7 +65,7 @@ class RoomJobStore(private val db: BsdDatabase) : JobStore {
         }
         // Retry and new admission compete in the same Room transaction boundary.
         return if (!expected.stage.occupiesAnalysisSlot && next.stage.occupiesAnalysisSlot) db.withTransaction {
-            !dao.hasActive(next.accountId, JobStage.occupyingNames) && swap()
+            !hasActive(next.accountId) && swap()
         } else swap()
     }
     override suspend fun delete(account: String,id: String) = dao.delete(account,id)

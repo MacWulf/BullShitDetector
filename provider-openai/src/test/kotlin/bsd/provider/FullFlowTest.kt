@@ -169,6 +169,24 @@ private suspend fun runEvidenceCase(
     } finally { Diagnostics.install { _,_,_,_ -> }; Diagnostics.installModelMessages { _,_,_ -> } }
 }
 
+@Test fun linkWithNoVerifiedProductStopsWithoutClaimsOrRetry() = runBlocking {
+    val f=Fake()
+    f.response("""{"candidates":[],"definitive":false}""")
+    val s=state(InputKind.LINK)
+    exec(s,f)
+    check(f.count==1 && "passing mention" in f.sentInstructions.single())
+    check(s.job.stage==JobStage.NO_PRODUCT && s.job.terminal && !s.job.stage.occupiesAnalysisSlot)
+    check(s.job.retryRequest()==null && s.job.claims.isEmpty() && s.job.findings.isEmpty())
+}
+
+@Test fun actualProductCandidateStillWaitsForConfirmation() = runBlocking {
+    val f=Fake()
+    f.response(idBody().replace("\"definitive\":true","\"definitive\":false"))
+    val s=state(InputKind.LINK)
+    exec(s,f)
+    check(f.count==1 && s.job.stage==JobStage.CLARIFICATION && s.job.stage.occupiesAnalysisSlot)
+    check(s.job.candidates.single()==product)
+}
 @Test fun unknownFieldsCannotReplaceRequiredFieldsOrAttestAnInventedSource() = runBlocking {
     suspend fun failAt(reply:String, extraction:Boolean) {
         val f=Fake()

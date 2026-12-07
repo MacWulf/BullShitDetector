@@ -78,14 +78,14 @@ internal fun stableId(vararg values: String): String {
     }
 }
 @Serializable enum class JobStage { QUEUED, IDENTIFYING, CLARIFICATION, RESEARCHING, COMPLETE, PAUSED_AUTH,
-    PAUSED_QUOTA, PAUSED_NETWORK, FAILED, CANCELLED;
+    PAUSED_QUOTA, PAUSED_NETWORK, FAILED, CANCELLED, NO_PRODUCT;
 
     val runsWorker: Boolean get() = this == QUEUED || this == IDENTIFYING || this == RESEARCHING
     val occupiesAnalysisSlot: Boolean get() = runsWorker || this == CLARIFICATION
     val canRetry: Boolean get() = this == PAUSED_AUTH || this == PAUSED_QUOTA || this == PAUSED_NETWORK || this == FAILED
 
     companion object {
-        val occupyingNames: List<String> = entries.filter { it.occupiesAnalysisSlot }.map { it.name }
+        val workerNames: List<String> = entries.filter { it.runsWorker }.map { it.name }
     }
 }
 @Serializable data class AnalysisJob(val id: String, val accountId: String, val input: ProductInput,
@@ -95,7 +95,12 @@ internal fun stableId(vararg values: String): String {
     val candidates: List<Product> = emptyList(), val message: String? = null, val schemaVersion: Int = 1,
     val simulated: Boolean = false) {
     val flagged: Boolean get() = findings.any { it.flagged }
-    val terminal: Boolean get() = stage in setOf(JobStage.COMPLETE, JobStage.CANCELLED)
+    val terminal: Boolean get() = stage in setOf(JobStage.COMPLETE, JobStage.CANCELLED, JobStage.NO_PRODUCT)
+    // Versions before BSD-55 could stop at confirmation without presenting any candidate.
+    fun normalizeStoppedIdentification(): AnalysisJob =
+        if (stage == JobStage.CLARIFICATION && candidates.isEmpty())
+            copy(stage=JobStage.NO_PRODUCT, message=null)
+        else this
     val resolvedFindings: Map<String, Finding> get() = findings.associateBy { it.claim.id }.filterValues { it.resolved }
     val hasUnfinishedClaims: Boolean get() {
         val completed = resolvedFindings.keys

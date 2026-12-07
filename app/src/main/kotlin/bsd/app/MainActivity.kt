@@ -211,6 +211,11 @@ class MainActivity:ComponentActivity() {
                             listOf(it.brand,it.name,it.variant).joinToString(" ")
                         }.orEmpty()
                         selected=null; tab=0; manual=true; notice=""
+                    }) else null, onNewAnalysis=if(detail.stage==JobStage.NO_PRODUCT && active==null && session!=null && !submitting) ({
+                        discardPhoto()
+                        inputKind=InputKind.LINK.name
+                        name=""
+                        selected=null; tab=0; manual=true; notice=""
                     }) else null)
                 }
                 return@Column
