@@ -69,6 +69,45 @@ private suspend fun exec(s:MemoryStore,f:Fake,session:SessionPort=active) {
     Analyze(s,session,OpenAiResearchAdapter(f,{200}),EmptyKnowledge,DecisionEngine(),{200}).execute(code,code)
 }
 class FullFlowTest {
+@Test fun optionalVariantKeepsTheWholeFlowWorking() = runBlocking {
+    val context=ResearchContext(code,code,"en")
+    val options=listOf(null,JsonNull,JsonPrimitive(""),JsonPrimitive("   "),JsonArray(emptyList()),
+        buildJsonObject { put("irrelevant",true) },JsonPrimitive(2),JsonPrimitive(false),JsonPrimitive("  standard  "))
+    for (variant in options) {
+        val expected = product.copy(variant=if (variant==JsonPrimitive("  standard  ")) "standard" else "Variant not specified")
+        val claim = c1.copy(productId=expected.id)
+        val candidate=json.encodeToJsonElement(product).jsonObject.toMutableMap().apply {
+            if(variant==null) remove("variant") else put("variant",variant)
+        }
+        val f=Fake()
+        f.response(buildJsonObject { put("candidates", JsonArray(listOf(JsonObject(candidate)))); put("definitive",true) }.toString())
+        f.response(claimsBody(listOf(claim)))
+        val support=evidence(claim).copy(productId=expected.id)
+        f.response(json.encodeToString(ClaimResearchReply(ClaimAssessment.TRUE,"reason","limits",listOf(support),listOf(support.source))))
+        val s=state(InputKind.LINK)
+        exec(s,f)
+        check(s.job.stage==JobStage.COMPLETE && s.job.product==expected && f.count==3)
+        check(s.job.claims.single().productId==expected.id && s.job.findings.single().claim.productId==expected.id)
+        check(s.job.findings.single().verdict==Verdict.SUBSTANTIATED)
+        val saved=json.encodeToString(s.job)
+        check(json.decodeFromString<AnalysisJob>(saved)==s.job)
+    }
+    val raw=json.encodeToJsonElement(product).jsonObject + ("variant" to JsonNull)
+    val multi=Fake()
+    multi.response(buildJsonObject {
+        put("candidates",JsonArray(listOf(JsonObject(raw),JsonObject(raw + ("name" to JsonPrimitive("other product"))))))
+        put("definitive",true)
+    }.toString())
+    val uncertain=OpenAiResearchAdapter(multi,{200}).identify(ProductInput(InputKind.LINK,source),code,context)
+    check(!uncertain.definitive && uncertain.candidates.size==2)
+    val noSource=Fake()
+    noSource.response(buildJsonObject {
+        put("candidates",JsonArray(listOf(JsonObject(raw))))
+        put("definitive",true)
+    }.toString(),citations=emptySet())
+    val failure=runCatching { OpenAiResearchAdapter(noSource,{200}).identify(ProductInput(InputKind.LINK,source),code,context) }.exceptionOrNull()
+    check(failure is ProviderFailure && failure.message=="missing_verified_sources")
+}
 @Test fun productionResearchUsesTheLiveTestedPrompt() = runBlocking {
     val f=Fake()
     f.response(researchBody(c1,ClaimAssessment.NO_EVIDENCE))

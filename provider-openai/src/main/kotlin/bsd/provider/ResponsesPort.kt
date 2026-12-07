@@ -6,6 +6,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.serializer
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 // Adapter-side grant obtained only through a registered, officially supported OAuth client.
 // Never construct this grant from a pasted API key, raw JWT claims or another application's credentials.
@@ -27,7 +29,17 @@ interface OfficialResponsesTransport {
     // The transport derives citations from the response's trusted metadata, never from generated text.
     suspend fun complete(accountId:String,model:String,instructions:String,data:String,photoId:String?,web:Boolean):CompletedResponse
 }
-@Serializable private data class IdentificationDto(val candidates:List<Product>,val definitive:Boolean)
+@Serializable private data class IdentificationDto(val candidates:List<IdentificationCandidate>,val definitive:Boolean)
+@Serializable private data class IdentificationCandidate(
+    val brand:String, val name:String, val variant:JsonElement?=null,
+    val gtin:String?=null, val provenance:List<String> = emptyList()
+) {
+    // The tolerant field ends at this boundary. Downstream Product remains non-nullable.
+    fun toProduct():Product = Product(brand,name,
+        (variant as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "Variant not specified",
+        gtin,provenance)
+}
 @Serializable private data class ClaimsDto(val claims:List<Claim>)
 @Serializable internal data class ClaimResearchReply(
     val category: ClaimAssessment, val rationale: String, val uncertainty: String,
@@ -64,14 +76,14 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
     }
     override suspend fun identify(input:ProductInput,model:String,context:ResearchContext):Identification {
         require(InputPolicy.valid(input))
-        val r=call(context,model,"""Identify exact consumer product variant. If uncertain, list candidates and set definitive=false. JSON: {"candidates":[{"brand":"...","name":"...","variant":"...","gtin":null,"provenance":["https://..."]}],"definitive":false}. For photos only, record visible packaging using provenance "photo:visible". For names/links all candidate URLs must have actual citations. Do not treat different sizes or models as the same.""",
+        val r=call(context,model,"""Identify the consumer product and any known variant. Use a string for a supported variant, otherwise null; missing variant information does not alone make a clearly identified product uncertain. If product identity is uncertain or multiple distinct variants are plausible, list candidates and set definitive=false. JSON: {"candidates":[{"brand":"...","name":"...","variant":"...","gtin":null,"provenance":["https://..."]}],"definitive":false}. For photos only, record visible packaging using provenance "photo:visible". For names/links all candidate URLs must have actual citations. Do not treat different sizes or models as the same.""",
             if(input.kind==InputKind.PHOTO) "Identify visible product and claims on supplied photo." else json.encodeToString(input),
             if(input.kind==InputKind.PHOTO) input.value else null)
         val dto=parse<IdentificationDto>(r.text,ResponseStage.IDENTIFICATION)
         val cited=r.citations.map{it.url}.toSet()
         if (input.kind!=InputKind.PHOTO && cited.isEmpty())
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"missing_verified_sources")
-        val valid=dto.candidates.filter(Product::valid)
+        val valid=dto.candidates.map(IdentificationCandidate::toProduct).filter(Product::valid)
         val candidates=valid.mapNotNull { p ->
             val urls=p.provenance.map { ref ->
                 if(input.kind==InputKind.PHOTO && ref=="photo:visible") ref
