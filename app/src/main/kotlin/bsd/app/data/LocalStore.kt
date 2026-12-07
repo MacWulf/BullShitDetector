@@ -15,7 +15,8 @@ data class JobRow(val account: String, val id: String, val stage: String, val cr
 interface Jobs {
     @Query("SELECT * FROM jobs WHERE account = :account ORDER BY created DESC, id") fun watch(account: String): Flow<List<JobRow>>
     @Query("SELECT * FROM jobs WHERE account = :account AND id = :id") suspend fun get(account: String, id: String): JobRow?
-    @Query("SELECT COUNT(*) FROM jobs WHERE account = :account AND stage NOT IN ('COMPLETE','CANCELLED')") suspend fun active(account: String): Int
+    @Query("SELECT EXISTS(SELECT 1 FROM jobs WHERE account = :account AND stage IN (:stages))")
+    suspend fun hasActive(account: String, stages: List<String>): Boolean
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insert(row: JobRow)
     @Query("UPDATE jobs SET stage=:stage,payload=:newPayload WHERE account=:account AND id=:id AND payload=:oldPayload")
     suspend fun cas(account: String,id: String,stage: String,oldPayload: String,newPayload: String): Int
@@ -43,12 +44,16 @@ class RoomJobStore(private val db: BsdDatabase) : JobStore {
     override fun observe(account: String) = dao.watch(account).map { rows -> rows.map(::decode) }
     override suspend fun get(account: String,id: String) = dao.get(account,id)?.let(::decode)
     override suspend fun createIfIdle(job: AnalysisJob): Boolean = db.withTransaction {
-        if (dao.active(job.accountId) != 0) false else { dao.insert(row(job)); true }
+        if (dao.hasActive(job.accountId, JobStage.occupyingNames)) false else { dao.insert(row(job)); true }
     }
     override suspend fun replace(expected: AnalysisJob,next: AnalysisJob): Boolean {
         require(expected.id == next.id && expected.accountId == next.accountId)
         if (expected.terminal && expected != next) return false
-        return dao.cas(expected.accountId,expected.id,next.stage.name,row(expected).payload,row(next).payload)==1
+        suspend fun swap() = dao.cas(expected.accountId,expected.id,next.stage.name,row(expected).payload,row(next).payload)==1
+        // Retry and new admission compete in the same Room transaction boundary.
+        return if (!expected.stage.occupiesAnalysisSlot && next.stage.occupiesAnalysisSlot) db.withTransaction {
+            !dao.hasActive(next.accountId, JobStage.occupyingNames) && swap()
+        } else swap()
     }
     override suspend fun delete(account: String,id: String) = dao.delete(account,id)
     override suspend fun deleteAll(account: String) = dao.deleteAll(account)

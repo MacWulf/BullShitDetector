@@ -81,6 +81,8 @@ class FullFlowTest {
     check(s.job.findings.size==7)
     val saved=s.job.findings.first()
     f.response(researchBody(claims[1]))
+    val paused=s.job
+    check(s.replace(paused, paused.copy(stage=JobStage.QUEUED,message=null)))
     exec(s,f)
     check(s.job.stage==JobStage.COMPLETE && s.job.findings.size==8 && s.job.findings.first()==saved)
     check(f.count==11) // identification, extraction, 8 successful requests, 1 timeout
@@ -135,6 +137,10 @@ class FullFlowTest {
         check(s.job.stage==(if(kind==FailureKind.NETWORK) JobStage.PAUSED_NETWORK else JobStage.PAUSED_QUOTA))
         check(calls.size==count && s.job.findings.size==count-1)
         val saved=s.job.findings
+        val stopped=s.job
+        analyze.execute(code,code) // A stale or previously scheduled worker must do nothing.
+        check(s.job==stopped && calls.size==count)
+        check(s.replace(stopped, stopped.copy(stage=JobStage.QUEUED,message=null)))
         analyze.execute(code,code)
         check(s.job.stage==JobStage.COMPLETE && s.job.findings.size==8 && s.job.findings.containsAll(saved))
         check(calls.groupingBy { it }.eachCount().values.sorted()==List(7){1}+2)

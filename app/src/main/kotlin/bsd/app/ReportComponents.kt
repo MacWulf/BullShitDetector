@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import bsd.app.ui.Copy
 import bsd.app.ui.ReportCompletion
 import bsd.core.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
@@ -42,8 +43,10 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         }
     }
 }
-@Composable internal fun Report(j:AnalysisJob,c:Copy,graph:Graph,fromHistory:Boolean,onRecheck:(()->Unit)?) {
+@Composable internal fun Report(j:AnalysisJob,c:Copy,graph:Graph,fromHistory:Boolean,retryAvailable:Boolean,onRecheck:(()->Unit)?) {
     val scope=rememberCoroutineScope()
+    var retryBusy by remember(j.id) { mutableStateOf(false) }
+    var retryRejected by remember(j.id) { mutableStateOf(false) }
     var selectedClaim by remember(j.id) { mutableStateOf<Finding?>(null) }
     var selectedSource by remember(j.id) { mutableStateOf<Source?>(null) }
     if(fromHistory && j.stage==JobStage.COMPLETE) {
@@ -70,9 +73,28 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         j.candidates.forEach { p -> OutlinedButton(onClick={scope.launch{graph.confirm(j,p)}}){Text(p.brand+" "+p.name+" "+p.variant)} }
         if(j.candidates.isEmpty()) Text(c.t("No verified candidate; cancel and provide more details.","Nincs igazolt jelölt; szakítsd meg és adj pontosabb adatot."))
     }
-    if(j.stage in setOf(JobStage.PAUSED_AUTH,JobStage.PAUSED_QUOTA,JobStage.PAUSED_NETWORK,JobStage.FAILED))
-        Button(onClick={scope.launch {graph.resume(j)}}){Text(c.t("Retry","Újrapróbálás"))}
-    if(!j.terminal) OutlinedButton(onClick={scope.launch {graph.cancel(j)}}){Text(c.t("Cancel analysis","Vizsgálat megszakítása"))}
+    if(j.stage.canRetry) {
+        Button(enabled=retryAvailable && !retryBusy,modifier=Modifier.testTag("retry_analysis"),onClick={
+            retryBusy=true
+            retryRejected=false
+            scope.launch {
+                try { retryRejected=!graph.resume(j) }
+                catch(e:CancellationException) { throw e }
+                catch(_:Exception) {
+                    Diagnostics.record(DiagnosticEvent.UNEXPECTED_FAILURE)
+                    retryRejected=true
+                }
+                finally { retryBusy=false }
+            }
+        }) { Text(c.t("Retry","Újrapróbálás")) }
+        if(!retryAvailable) Text(c.t("Retry is available after the active analysis finishes.",
+            "Az aktív vizsgálat befejezése után próbálhatod újra."))
+        else if(retryRejected) Text(c.t("Could not resume. Check the current analysis status.",
+            "Nem indult újra. Ellenőrizd a vizsgálat állapotát."))
+    }
+    if(j.stage.occupiesAnalysisSlot) OutlinedButton(onClick={scope.launch {graph.cancel(j)}}){
+        Text(c.t("Cancel analysis","Vizsgálat megszakítása"))
+    }
     Text(c.t("Absence of a flag is not proof of all claims.","A jelzés hiánya nem igazolja az összes állítást."))
     if(j.findings.isNotEmpty()) Text(c.t("Claims","Állítások"),style=MaterialTheme.typography.titleLarge)
     j.findings.forEach { f ->

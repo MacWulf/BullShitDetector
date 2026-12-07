@@ -51,7 +51,16 @@ internal fun stableId(vararg values: String): String {
     val flagged: Boolean get() = verdict != null && verdict != Verdict.SUBSTANTIATED
 }
 @Serializable enum class JobStage { QUEUED, IDENTIFYING, CLARIFICATION, RESEARCHING, COMPLETE, PAUSED_AUTH,
-    PAUSED_QUOTA, PAUSED_NETWORK, FAILED, CANCELLED }
+    PAUSED_QUOTA, PAUSED_NETWORK, FAILED, CANCELLED;
+
+    val runsWorker: Boolean get() = this == QUEUED || this == IDENTIFYING || this == RESEARCHING
+    val occupiesAnalysisSlot: Boolean get() = runsWorker || this == CLARIFICATION
+    val canRetry: Boolean get() = this == PAUSED_AUTH || this == PAUSED_QUOTA || this == PAUSED_NETWORK || this == FAILED
+
+    companion object {
+        val occupyingNames: List<String> = entries.filter { it.occupiesAnalysisSlot }.map { it.name }
+    }
+}
 @Serializable data class AnalysisJob(val id: String, val accountId: String, val input: ProductInput,
     val model: String, val reportLanguage: String, val createdAt: Long,
     val stage: JobStage = JobStage.QUEUED, val product: Product? = null,

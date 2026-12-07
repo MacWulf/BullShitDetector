@@ -17,7 +17,7 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
     private data class Outcome(val index: Int, val finding: Finding? = null, val failure: ProviderFailure? = null)
     suspend fun execute(account: String, id: String) {
         var job = store.get(account, id) ?: return
-        if (job.terminal || job.stage == JobStage.CLARIFICATION) return
+        if (!job.stage.runsWorker) return
         suspend fun save(next: AnalysisJob) {
             currentCoroutineContext().ensureActive()
             if (!store.replace(job, next)) throw CancellationException("job_changed")

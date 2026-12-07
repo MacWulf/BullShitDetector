@@ -54,7 +54,7 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
                 "Néhány állítás ellenőrzése nem zárult le. Ezekhez nincs minősítés.")
             else -> null
         }
-        if(job.stage !in setOf(JobStage.FAILED,JobStage.PAUSED_AUTH,JobStage.PAUSED_QUOTA,JobStage.PAUSED_NETWORK)) return null
+        if(!job.stage.canRetry) return null
         val step=when {
             job.product==null -> t("Product identification","Termékazonosítás")
             job.claims.isEmpty() -> t("Finding claims","Állítások keresése")

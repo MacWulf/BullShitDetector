@@ -102,7 +102,7 @@ class MainActivity:ComponentActivity() {
     }
     var confirmDelete by remember { mutableStateOf(false) }
     var removeId by remember { mutableStateOf<String?>(null) }
-    val active=jobs.firstOrNull { !it.terminal }
+    val active=jobs.firstOrNull { it.stage.occupiesAnalysisSlot }
     val detail=jobs.firstOrNull { it.id==selected }
     val authLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         scope.launch {
@@ -202,7 +202,7 @@ class MainActivity:ComponentActivity() {
                 if(detail==null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else {
-                    Report(detail,c,graph,fromHistory=tab==1,onRecheck=if(tab==1 && detail.stage==JobStage.COMPLETE && session!=null && active==null) ({
+                    Report(detail,c,graph,fromHistory=tab==1,retryAvailable=active==null && !submitting,onRecheck=if(tab==1 && detail.stage==JobStage.COMPLETE && session!=null && active==null) ({
                         val previous=detail.input
                         discardPhoto()
                         inputKind=if(previous.kind==InputKind.LINK) InputKind.LINK.name else InputKind.NAME.name
@@ -312,7 +312,7 @@ class MainActivity:ComponentActivity() {
                         Button(onClick=::takePhoto,enabled=canInput,modifier=Modifier.fillMaxWidth().testTag("camera")) {
                             Text(c.t("Photograph a product","Termék fotózása"))
                         }
-                        FilledTonalButton(onClick={manual=true;notice=""},enabled=canInput,modifier=Modifier.fillMaxWidth()) {
+                        FilledTonalButton(onClick={manual=true;notice=""},enabled=canInput,modifier=Modifier.fillMaxWidth().testTag("manual_input")) {
                             Text(c.t("Name or product link","Név vagy terméklink"))
                         }
                         TextButton(onClick={gallery.launch("image/*")},enabled=canInput) { Text(c.t("Choose a photo","Fotó kiválasztása")) }

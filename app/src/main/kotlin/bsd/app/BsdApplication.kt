@@ -23,8 +23,8 @@ class BsdApplication : Application() {
             try {
                 val account=graph.sessions.current()?.accountId ?: return@launch
                 graph.store.observe(account).first().filter {
-                    // WorkManager owns its persisted backoff. Reopening must not reset an exhausted retry budget.
-                    it.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)
+                    // Only interrupted active work is recovered; stopped reports require explicit Retry.
+                    it.stage.runsWorker
                 }.forEach { graph.enqueue(it) }
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { Diagnostics.record(DiagnosticEvent.STARTUP_FAILED) }
@@ -67,10 +67,12 @@ class Graph(val context: Context, val diagnostics: DeviceDiagnostics = DeviceDia
         val next=j.copy(product=product,candidates=emptyList(),stage=JobStage.QUEUED,message=null)
         if(store.replace(j,next)) enqueue(next,true)
     }
-    suspend fun resume(j:AnalysisJob) {
-        if(j.stage !in setOf(JobStage.PAUSED_AUTH,JobStage.PAUSED_QUOTA,JobStage.PAUSED_NETWORK,JobStage.FAILED)) return
+    suspend fun resume(j:AnalysisJob):Boolean {
+        if(!j.stage.canRetry) return false
         val next=j.copy(stage=JobStage.QUEUED,message=null)
-        if(store.replace(j,next)) enqueue(next,true)
+        if(!store.replace(j,next)) return false
+        enqueue(next,true)
+        return true
     }
     suspend fun cancel(j:AnalysisJob) {
         val current=store.get(j.accountId,j.id) ?: return
@@ -107,7 +109,7 @@ class AnalysisWorker(context:Context,params:WorkerParameters):CoroutineWorker(co
             graph.analyzer(account).execute(account,id)
             val job=graph.store.get(account,id) ?: return Result.success()
             if(job.input.kind==InputKind.PHOTO && (job.terminal || job.claims.isNotEmpty())) graph.photos.delete(job.input.value)
-            if(job.stage==JobStage.PAUSED_NETWORK && runAttemptCount<3) Result.retry() else Result.success()
+            Result.success()
         } catch (e: CancellationException) {
             Diagnostics.record(DiagnosticEvent.WORK_CANCELLED)
             throw e

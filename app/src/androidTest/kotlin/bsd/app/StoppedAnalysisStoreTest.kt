@@ -1,0 +1,98 @@
+package bsd.app
+
+import androidx.room.Room
+import kotlinx.coroutines.flow.first
+import androidx.test.platform.app.InstrumentationRegistry
+import bsd.app.data.BsdDatabase
+import bsd.app.data.RoomJobStore
+import bsd.core.*
+import kotlinx.coroutines.*
+import org.junit.Test
+
+class StoppedAnalysisStoreTest {
+    private fun job(id: String, stage: JobStage = JobStage.QUEUED, account: String = "fixture") =
+        AnalysisJob(id, account, ProductInput(InputKind.NAME, "Fixture product"), "fixture-v1", "en", 1, stage)
+
+    @Test fun allStoppedStagesReleaseTheSlotButDoNotLoseTheirRecord() = runBlocking {
+        for (stage in JobStage.entries.filter { it.canRetry }) {
+            withStore { store ->
+                val old = job("old", stage).copy(message = "provider_timeout")
+                val fresh = job("fresh")
+                val resumed = old.copy(stage = JobStage.QUEUED, message = null)
+                check(store.createIfIdle(old))
+                check(store.createIfIdle(fresh))
+                check(store.createIfIdle(job("other", account = "other")))
+                check(!store.replace(old, resumed))
+                check(store.get(old.accountId, old.id) == old)
+                check(store.replace(fresh, fresh.copy(stage = JobStage.COMPLETE)))
+                check(store.replace(old, resumed))
+                check(!store.createIfIdle(job("third")))
+            }
+        }
+        Unit
+    }
+
+    @Test fun simultaneousNewAndRetryHaveExactlyOneWinner() = runBlocking {
+        withStore { store ->
+            val old = job("stopped", JobStage.PAUSED_NETWORK)
+            check(store.createIfIdle(old))
+            val go = CompletableDeferred<Unit>()
+            val start = async(Dispatchers.IO) { go.await(); store.createIfIdle(job("fresh")) }
+            val retry = async(Dispatchers.IO) { go.await(); store.replace(old, old.copy(stage = JobStage.QUEUED)) }
+            go.complete(Unit)
+            check(start.await() xor retry.await())
+        }
+        Unit
+    }
+
+    @Test fun demoCanStartNewProductAndRetryOnlyMissingClaimsWithoutCancel() = runBlocking {
+        org.junit.Assume.assumeTrue(BuildConfig.DEMO)
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as BsdApplication
+        val graph = app.graph
+        val session = requireNotNull(graph.sessions.current())
+        val account = session.accountId
+        val model = "fixture-v1"
+        val id = "bsd55-" + java.util.UUID.randomUUID()
+        val input = ProductInput(InputKind.NAME, "BSD55 synthetic retry")
+        val context = ResearchContext(account, id, "en")
+        val product = graph.research.identify(input, model, context).candidates.single()
+        val claims = graph.research.claims(product, input, model, context)
+        val saved = Finding(claims.first(), Verdict.SUBSTANTIATED,
+            Research(emptyList(), emptyList(), Closure.OPEN, "", ""), "fixture-retained", 1,
+            decisionReason = "fixture-kept")
+        val stopped = AnalysisJob(id, account, input, model, "en", System.currentTimeMillis(),
+            JobStage.PAUSED_NETWORK, product, claims, listOf(saved), message = "provider_timeout", simulated = true)
+        var newId: String? = null
+        check(graph.store.createIfIdle(stopped))
+        try {
+            val actualNewId = requireNotNull(graph.start(ProductInput(InputKind.LINK,
+                "https://example.org/bsd55-synthetic-product"), model, "en"))
+            newId = actualNewId
+            check(!graph.resume(stopped))
+            val fresh = awaitDone(graph, account, actualNewId)
+            check(fresh.findings.size == 3)
+            check(graph.store.get(account, id) == stopped)
+            check(graph.resume(stopped))
+            val finished = awaitDone(graph, account, id)
+            check(finished.findings.size == claims.size)
+            check(finished.findings.single { it.claim.id == saved.claim.id } == saved)
+        } finally {
+            listOfNotNull(newId, id).forEach { key ->
+                graph.store.get(account, key)?.let { graph.delete(it) }
+            }
+        }
+        Unit
+    }
+
+    private suspend fun withStore(run: suspend (RoomJobStore) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, BsdDatabase::class.java).build()
+        try { run(RoomJobStore(db)) } finally { db.close() }
+    }
+
+    private suspend fun awaitDone(graph: Graph, account: String, id: String): AnalysisJob = withTimeout(20_000) {
+        graph.store.observe(account).first { jobs ->
+            jobs.any { it.id == id && !it.stage.runsWorker }
+        }.single { it.id == id }.also { check(it.stage == JobStage.COMPLETE) }
+    }
+}
