@@ -356,8 +356,8 @@ class MainActivity:ComponentActivity() {
                         "Preview: signing out clears this device only. Manage access in ChatGPT Settings.",
                         "Próba: a kijelentkezés csak erről az eszközről törli a belépést. A hozzáférést a ChatGPT beállításaiban kezelheted."))
                     Text(c.t("Diagnostics","Diagnosztika"),style=MaterialTheme.typography.titleLarge)
-                    Text(c.t("The last 128 events from up to 7 days stay on the device. Nothing is sent automatically.",
-                        "Legfeljebb 128 esemény marad helyben, maximum 7 napig. Az app nem küldi el automatikusan."))
+                    Text(c.t("The last 2,048 events from up to 7 days stay on the device. Nothing is sent automatically.",
+                        "Legfeljebb 2048 esemény marad helyben, maximum 7 napig. Az app nem küldi el automatikusan."))
                     DiagnosticDetailToggle(
                         checked=diagnosticDetail,
                         label=c.t("Detailed events","Részletes események"),

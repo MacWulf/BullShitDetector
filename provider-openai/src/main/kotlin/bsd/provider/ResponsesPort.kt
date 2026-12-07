@@ -3,6 +3,8 @@ package bsd.provider
 import bsd.core.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.serializer
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 
 // Adapter-side grant obtained only through a registered, officially supported OAuth client.
@@ -45,13 +47,18 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"missing_web_search")
         return response
     }
-    private inline fun <reified T> parse(text:String, decoder:Json=json):T {
+    @OptIn(ExperimentalSerializationApi::class)
+    private inline fun <reified T> parse(text:String, stage:ResponseStage, decoder:Json=json):T {
         val body=try {structuredObject(text)} catch(_:IllegalArgumentException) {
             Diagnostics.record(DiagnosticEvent.STRUCTURED_REPLY_REJECTED,1)
+            reportSchema(stage,SchemaProblem(SchemaFailure.FRAMING,DiagnosticField.ROOT))
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_structured_output")
         }
         return try { decoder.decodeFromString<T>(body) } catch(_:kotlinx.serialization.SerializationException) {
             Diagnostics.record(DiagnosticEvent.STRUCTURED_REPLY_REJECTED,2)
+            val detail = runCatching { schemaProblem(body,serializer<T>().descriptor) }
+                .getOrDefault(SchemaProblem(SchemaFailure.OTHER,DiagnosticField.ROOT))
+            reportSchema(stage,detail)
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_structured_output")
         }
     }
@@ -60,7 +67,7 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
         val r=call(context,model,"""Identify exact consumer product variant. If uncertain, list candidates and set definitive=false. JSON: {"candidates":[{"brand":"...","name":"...","variant":"...","gtin":null,"provenance":["https://..."]}],"definitive":false}. For photos only, record visible packaging using provenance "photo:visible". For names/links all candidate URLs must have actual citations. Do not treat different sizes or models as the same.""",
             if(input.kind==InputKind.PHOTO) "Identify visible product and claims on supplied photo." else json.encodeToString(input),
             if(input.kind==InputKind.PHOTO) input.value else null)
-        val dto=parse<IdentificationDto>(r.text)
+        val dto=parse<IdentificationDto>(r.text,ResponseStage.IDENTIFICATION)
         val cited=r.citations.map{it.url}.toSet()
         if (input.kind!=InputKind.PHOTO && cited.isEmpty())
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"missing_verified_sources")
@@ -83,7 +90,7 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             json.encodeToString(product)+"\nProductId: "+product.id,
             if(photo) input.value else null,web=!photo)
         val cited=r.citations.map{it.url}.toSet()
-        val parsed = parse<ClaimsDto>(r.text)
+        val parsed = parse<ClaimsDto>(r.text,ResponseStage.EXTRACTION)
         if (input.kind!=InputKind.PHOTO && cited.isEmpty())
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"missing_verified_sources")
         return parsed.claims.map { claim ->
@@ -165,9 +172,12 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             A rationale és az uncertainty ne legyen üres. Az eredeti idézeteket őrizd meg; az indoklást és a korlátokat a riport nyelvén írd. Ne adj vissza technikai állapotot, hibakódot vagy kategórialistát. A „Check not complete” állapotot az alkalmazás kezeli.
         """.trimIndent(),
             json.encodeToString(claim)+"\nClaim ID: "+claim.id+"\nReport language: "+context.reportLanguage+"; preserve original quotations and write rationale/uncertainty in the report language.")
-        val raw=parse<ClaimResearchReply>(r.text)
-        if(raw.rationale.isBlank() || raw.uncertainty.isBlank())
+        val raw=parse<ClaimResearchReply>(r.text,ResponseStage.RESEARCH)
+        if(raw.rationale.isBlank() || raw.uncertainty.isBlank()) {
+            reportSchema(ResponseStage.RESEARCH,SchemaProblem(SchemaFailure.OTHER,
+                if(raw.rationale.isBlank()) DiagnosticField.RATIONALE else DiagnosticField.UNCERTAINTY))
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_structured_output")
+        }
         fun attest(s:Source):Source? {
             val actual=r.source(s.url) ?: return null
             return s.copy(url=actual.url,title=actual.title.ifBlank{s.title},retrievedAt=now(),citationId=actual.url)

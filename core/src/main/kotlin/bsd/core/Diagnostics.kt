@@ -1,5 +1,10 @@
 package bsd.core
 
+import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.withContext
+import kotlin.random.Random
+
+
 /** Only fixed event codes and bounded numeric counters can cross this boundary. */
 enum class DiagnosticEvent(val detail: Boolean = false) {
     APP_STARTED, APP_CRASH, STARTUP_FAILED, SIGN_IN_STARTED(true), SIGN_IN_OK(true), SIGN_IN_FAILED,
@@ -16,12 +21,52 @@ enum class DiagnosticEvent(val detail: Boolean = false) {
     SDK_STREAM(true), SDK_SEARCH(true), SDK_ANSWER(true), SDK_CITATION_INPUT(true),
     SDK_CITATION_MATCH(true), SDK_CITATION_REJECT(true), SDK_CITATION_PART_DONE(true), IDENTIFICATION_CANDIDATES(true),
     OAUTH_EXCHANGE_CAUSE, EXCHANGE_AWAITING_APP(true), STRUCTURED_REPLY_REJECTED, CLAIM_RESEARCH_INCONCLUSIVE, PROVIDER_TIMEOUT,
-    CLAIM_FILTER(true), CLAIM_REQUEST_START(true), CLAIM_REQUEST_END(true)
+    CLAIM_FILTER(true), CLAIM_REQUEST_START(true), CLAIM_REQUEST_END(true),
+    RUN_START, RUN_END, RUN_STAGE(true), CLAIM_DECISION(true), STRUCTURED_SCHEMA_DETAIL, SAFE_EXCEPTION
 }
 
 typealias DiagnosticSink = (DiagnosticEvent, Int, Int, Int) -> Unit
 
+// These names are static contract fields, never strings copied from a response.
+enum class DiagnosticField {
+    ROOT, CANDIDATES, DEFINITIVE, BRAND, NAME, VARIANT, GTIN, PROVENANCE, CLAIMS,
+    PRODUCT_ID, ORIGINAL, INTERPRETATION, IMPLICIT, PILLAR, SOURCE, CAPTURED_AT,
+    CONDITIONS, CANONICAL, SYNONYMS, CATEGORY, RATIONALE, UNCERTAINTY, EVIDENCE,
+    EXAMINED, ISSUE_SOURCE_REFS, CLAIM_ID, URL, TITLE, RETRIEVED_AT, KIND, EXCERPT,
+    CITATION_ID, DIRECTION, INDEPENDENT, RELEVANT, APPLICABLE, QUALITY_ADEQUATE,
+    REVIEW_BY, VERSION, REVOKED, METRIC, COMPARISON, PRODUCT_AMOUNT, PRODUCT_BASIS,
+    REFERENCE_AMOUNT, REFERENCE_BASIS, AMOUNT_UNIT, BASIS_UNIT, CLAIMED_GREATER_CONCENTRATION,
+    OTHER_KNOWN_FIELD
+}
+
 object Diagnostics {
+    // Random, ephemeral correlation only. No account, job, request or claim identifiers.
+    internal data class Scope(val run: Int, val claim: Int)
+    private val context = ThreadLocal<Scope?>()
+    fun runNumber(): Int = context.get()?.run ?: 0
+    fun claimNumber(): Int = context.get()?.claim ?: 0
+    suspend fun <T> run(block: suspend () -> T): T =
+        withContext(context.asContextElement(Scope(Random.nextInt(1, Int.MAX_VALUE), 0))) { block() }
+    suspend fun <T> claim(ordinal: Int, block: suspend () -> T): T =
+        withContext(context.asContextElement(Scope(runNumber(), ordinal))) { block() }
+
+    // Only coarse known exception families; neither message, stack nor concrete class string.
+    fun exception(component: Int, error: Throwable) {
+        val family = when (error) {
+            is java.net.SocketTimeoutException -> 1
+            is java.net.UnknownHostException -> 2
+            is javax.net.ssl.SSLException -> 3
+            is java.io.IOException -> 4
+            is SecurityException -> 5
+            is IllegalArgumentException -> 6
+            is IllegalStateException -> 7
+            is NullPointerException -> 8
+            is OutOfMemoryError -> 9
+            else -> 0
+        }
+        record(DiagnosticEvent.SAFE_EXCEPTION, component, family)
+    }
+
     @Volatile private var sink: DiagnosticSink? = null
     fun install(writer: DiagnosticSink) { sink = writer }
     fun record(event: DiagnosticEvent, a: Int = 0, b: Int = 0, c: Int = 0) {
@@ -60,33 +105,49 @@ class DiagnosticJournal(
     private val read: () -> String,
     private val write: (String) -> Unit
 ) {
-    private val maxRows = 128
+    companion object {
+        const val MAX_ROWS = 2048
+        private const val MAX_CHARS = 256 * 1024
+    }
+    private var cachedSerialized: String? = null
+    private var cachedRows: List<String> = emptyList()
     private val maxAge = 7L * 24 * 60 * 60 * 1000
-    private fun clean(raw: String, now: Long): List<String> = raw.takeLast(16384).lineSequence().mapNotNull { line ->
-        val p = line.split('|', limit = 6)
-        if (p.size != 5) return@mapNotNull null
+    private fun clean(raw: String, now: Long): List<String> = raw.takeLast(MAX_CHARS).lineSequence().mapNotNull { line ->
+        val p = line.split('|', limit = 8)
+        if (p.size != 5 && p.size != 7) return@mapNotNull null
         val time = p[0].toLongOrNull() ?: return@mapNotNull null
         if (time < 0 || time > now || now - time > maxAge) return@mapNotNull null
         val event = DiagnosticEvent.entries.firstOrNull { it.name == p[1] } ?: return@mapNotNull null
-        val v = p.drop(2).map { it.toIntOrNull()?.takeIf { n -> n in 0..10000 } ?: return@mapNotNull null }
-        row(time, event, v[0], v[1], v[2])
-    }.toList().takeLast(maxRows)
+        val v = p.subList(2, 5).map { it.toIntOrNull()?.takeIf { n -> n in 0..10000 } ?: return@mapNotNull null }
+        val run = if (p.size == 7) p[5].toIntOrNull()?.takeIf { it >= 0 } ?: return@mapNotNull null else 0
+        val claim = if (p.size == 7) p[6].toIntOrNull()?.takeIf { it in 0..10000 } ?: return@mapNotNull null else 0
+        row(time, event, v[0], v[1], v[2], run, claim)
+    }.toList().takeLast(MAX_ROWS)
 
-    private fun row(time: Long, event: DiagnosticEvent, a: Int, b: Int, c: Int) =
-        "${time}|${event.name}|${a.coerceIn(0,10000)}|${b.coerceIn(0,10000)}|${c.coerceIn(0,10000)}"
+    private fun row(time: Long, event: DiagnosticEvent, a: Int, b: Int, c: Int, run: Int, claim: Int) =
+        "${time}|${event.name}|${a.coerceIn(0,10000)}|${b.coerceIn(0,10000)}|${c.coerceIn(0,10000)}|$run|$claim"
 
-    @Synchronized fun append(event: DiagnosticEvent, detailed: Boolean, a: Int, b: Int, c: Int) {
+    @Synchronized fun append(event: DiagnosticEvent, detailed: Boolean, a: Int, b: Int, c: Int, run: Int = 0, claim: Int = 0) {
         if (event.detail && !detailed) return
         val now = clock()
-        write((clean(read(), now) + row(now, event, a, b, c)).takeLast(maxRows).joinToString("\n"))
+        persist((retained(read(), now) + row(now, event, a, b, c, run.coerceAtLeast(0), claim.coerceIn(0, 10000))).takeLast(MAX_ROWS))
     }
 
-    @Synchronized fun snapshot(): String {
-        val raw = read()
-        val clean = clean(raw, clock()).joinToString("\n")
-        if (raw != clean) write(clean)
-        return clean
+    private fun retained(raw: String, now: Long): List<String> =
+        if (raw != cachedSerialized) clean(raw, now) else cachedRows.filter {
+            val time=it.substringBefore('|').toLong()
+            time <= now && now - time <= maxAge
+        }
+
+    private fun persist(rows: List<String>): String {
+        val serialized = rows.joinToString("\n")
+        if (serialized != cachedSerialized) write(serialized)
+        cachedRows = rows
+        cachedSerialized = serialized
+        return serialized
     }
 
-    @Synchronized fun clear() { write("") }
+    @Synchronized fun snapshot(): String = persist(retained(read(), clock()))
+
+    @Synchronized fun clear() { persist(emptyList()) }
 }

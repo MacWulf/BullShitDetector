@@ -27,7 +27,7 @@ class BsdApplication : Application() {
                     it.stage.runsWorker
                 }.forEach { graph.enqueue(it) }
             } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { Diagnostics.record(DiagnosticEvent.STARTUP_FAILED) }
+              catch (e: Exception) { Diagnostics.exception(2,e); Diagnostics.record(DiagnosticEvent.STARTUP_FAILED) }
         }
     }
 }
@@ -112,7 +112,8 @@ class AnalysisWorker(context:Context,params:WorkerParameters):CoroutineWorker(co
         } catch (e: CancellationException) {
             Diagnostics.record(DiagnosticEvent.WORK_CANCELLED)
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Diagnostics.exception(3,e)
             Diagnostics.record(DiagnosticEvent.WORK_FAILED)
             Result.failure()
         }

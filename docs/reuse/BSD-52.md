@@ -15,10 +15,13 @@ Approval: User requested in private Dot chat; no separate architectural or data-
 
 ## Instructions
 
-Settings → Diagnostics → enable Detailed events if reproducing an issue → reproduce once → Export diagnostics. Choose the destination deliberately. Clear diagnostics deletes only the in-app copy, not exported files. Baseline failure events are retained even with Detailed events off. The last 128 eligible events, at most seven days old, are retained on access and pruned again on startup/write/export. Sign-out clears earlier entries. In WEB_EVIDENCE, counters a/b/c are completed stream search events / completed final search items / unique URL citations. WORK_STARTED records the WorkManager retry attempt in a. COMPLETE records finding count in a.
+Settings → Diagnostics → enable Detailed events if reproducing an issue → reproduce once → Export diagnostics. Choose the destination deliberately. Clear diagnostics deletes only the in-app copy, not exported files. Baseline failure events are retained even with Detailed events off. The last 2,048 eligible events, at most seven days old, are retained on access and pruned again on startup/write/export. Sign-out clears earlier entries. In WEB_EVIDENCE, counters a/b/c are completed stream search events / completed final search items / unique URL citations. WORK_STARTED records the WorkManager retry attempt in a. COMPLETE records finding count in a.
 
 ## Verification
 
-- Pure Kotlin test: persistence across new journal instances, 128-row cap, expiry, detail toggle, clear, malformed/raw text rejection, numeric clamping.
+- Pure Kotlin test: persistence across new journal instances, 2,048-row cap, expiry, detail toggle, clear, malformed/raw text rejection, numeric clamping.
 - SDK: local synthetic SSE reproduced the original bug and checks final, stream-only, started-only, and no search with/without citations.
 - Android CI and physical OpenAI Plan Usage acceptance are separate gates. No merge or public release here; review the private prototype and run export/reopen/clear on actual Android before marking accepted.
+
+## v3: use the same export for new failures
+Detailed events are enabled by default when the user has not already chosen a setting. Existing explicit opt-outs are preserved. The bounded, seven-day local journal adds random per-attempt correlation and a claim ordinal. It records stage transitions, model category versus final verdict, and known exception families without content. The provider inspects failed structured replies against the existing serialization descriptors and records the operation, error class, and nearest known contract field. Unknown key names, field values, original exceptions and full replies are never emitted. Successful decoding and failure handling are unchanged. v2 rows are read as uncorrelated v3 rows. Export remains manual and existing files are not changed. No new dependency or network request; an unknown case can still fall into OTHER and native force-kills remain outside the journal's guarantees.

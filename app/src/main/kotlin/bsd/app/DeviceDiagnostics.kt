@@ -5,19 +5,25 @@ import android.net.Uri
 import android.os.Build
 import bsd.core.DiagnosticEvent
 import bsd.core.DiagnosticJournal
+import bsd.core.DiagnosticField
+import bsd.core.Diagnostics
+import bsd.core.JobStage
+import bsd.core.InputKind
+import bsd.core.ClaimAssessment
+import bsd.core.Verdict
 
 class DeviceDiagnostics(private val context: Context) {
     private val prefs = context.getSharedPreferences("bsd-diagnostics", Context.MODE_PRIVATE)
     private val journal = DiagnosticJournal(System::currentTimeMillis,
         { prefs.getString("events", "").orEmpty() }, { prefs.edit().putString("events", it).apply() })
 
-    val detailed get() = prefs.getBoolean("detailed", false)
+    val detailed get() = prefs.getBoolean("detailed", true)
     fun setDetailed(value: Boolean) { prefs.edit().putBoolean("detailed", value).apply() }
     fun clear() {
         journal.clear()
         prefs.edit().remove("pending_crash").apply()
     }
-    fun record(event: DiagnosticEvent, a: Int, b: Int, c: Int) = journal.append(event, detailed, a, b, c)
+    fun record(event: DiagnosticEvent, a: Int, b: Int, c: Int) = journal.append(event, detailed, a, b, c, Diagnostics.runNumber(), Diagnostics.claimNumber())
 
     fun captureUnhandled() {
         val default = Thread.getDefaultUncaughtExceptionHandler() ?: return
@@ -36,9 +42,20 @@ class DeviceDiagnostics(private val context: Context) {
 
     fun export(uri: Uri): Boolean {
         val snapshot = journal.snapshot()
-        val header = "BSD diagnostics v2\n" +
+        val header = "BSD diagnostics v3\n" +
             "app_version=${BuildConfig.VERSION_NAME}; android_api=${Build.VERSION.SDK_INT}; detailed=$detailed\n" +
-            "epoch_ms|event|a|b|c\n" +
+            "epoch_ms|event|a|b|c|run|claim\n" +
+            "run: ephemeral attempt number, 0 outside analysis; claim: within-attempt ordinal, 0 outside a claim.\n" +
+            "RUN_START: a=input kind, b=existing claims, c=existing findings; RUN_END: a=final stage, b=findings, c=claims.\n" +
+            "RUN_STAGE: a=previous stage, b=next stage, c=findings.\n" +
+            "CLAIM_DECISION: a=model category, b=final verdict, c=attested evidence count (0 category/verdict means absent).\n" +
+            "SAFE_EXCEPTION: a=component (1 analysis, 2 startup, 3 worker), b=family (0 other,1 timeout,2 DNS,3 TLS,4 IO,5 security,6 argument,7 state,8 null,9 memory).\n" +
+            "stageCodes=${JobStage.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
+            "inputCodes=${InputKind.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
+            "categoryCodes=${ClaimAssessment.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
+            "verdictCodes=${Verdict.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
+            "STRUCTURED_SCHEMA_DETAIL: a=1 identification/2 extraction/3 research; b=1 framing/2 invalid JSON/3 missing field/4 unknown field/5 wrong type/6 invalid enum/7 other; c=field code.\n" +
+            "schemaFieldCodes=${DiagnosticField.entries.joinToString(",") { "${it.ordinal}:${it.name}" }}\n" +
             "WEB_EVIDENCE: a=completed_stream_events, b=completed_final_calls, c=verified_url_citation_count\n" +
             "PROVIDER_REQUEST_START: a=web_requested, b=photo_attached\n" +
             "PROVIDER_REQUEST_END: a=0 failure/1 parsed/2 cancelled, b=elapsed_100ms\n" +

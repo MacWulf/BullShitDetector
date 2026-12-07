@@ -15,12 +15,16 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
     init { require(concurrency in 1..8) }
 
     private data class Outcome(val index: Int, val finding: Finding? = null, val failure: ProviderFailure? = null)
-    suspend fun execute(account: String, id: String) {
+    suspend fun execute(account: String, id: String) = Diagnostics.run { executeInTrace(account, id) }
+    private suspend fun executeInTrace(account: String, id: String) {
         var job = store.get(account, id) ?: return
         if (!job.stage.runsWorker) return
+        Diagnostics.record(DiagnosticEvent.RUN_START, job.input.kind.ordinal+1, job.claims.size, job.findings.size)
         suspend fun save(next: AnalysisJob) {
             currentCoroutineContext().ensureActive()
             if (!store.replace(job, next)) throw CancellationException("job_changed")
+            if (next.stage != job.stage)
+                Diagnostics.record(DiagnosticEvent.RUN_STAGE, job.stage.ordinal+1, next.stage.ordinal+1, next.findings.size)
             if (next.stage != job.stage) when (next.stage) {
                 JobStage.IDENTIFYING -> Diagnostics.record(DiagnosticEvent.IDENTIFYING)
                 JobStage.CLARIFICATION -> Diagnostics.record(DiagnosticEvent.CLARIFICATION)
@@ -75,7 +79,10 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
             }
             if (resultCode=="no_checkable_claims") Diagnostics.record(DiagnosticEvent.NO_CHECKABLE_CLAIMS)
             save(job.copy(stage=JobStage.COMPLETE, message=resultCode))
-        } catch (e: CancellationException) { throw e }
+        } catch (e: CancellationException) {
+            Diagnostics.record(DiagnosticEvent.WORK_CANCELLED)
+            throw e
+        }
         catch (e: ProviderFailure) {
             Diagnostics.failure(e.kind, e.message)
             val state = when(e.kind) {
@@ -85,9 +92,12 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                 FailureKind.INVALID_RESPONSE -> JobStage.FAILED
             }
             save(job.copy(stage=state, message=e.message))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Diagnostics.exception(1,e)
             Diagnostics.record(DiagnosticEvent.UNEXPECTED_FAILURE)
             save(job.copy(stage=JobStage.FAILED, message="unexpected_error"))
+        } finally {
+            Diagnostics.record(DiagnosticEvent.RUN_END, job.stage.ordinal+1, job.findings.size, job.claims.size)
         }
     }
 
@@ -100,7 +110,11 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
             checkSession()
             try {
                 val result = research.research(claim, model, context)
-                engine.evaluate(claim, result.research, clock(), result.verifiedCitationIds)
+                engine.evaluate(claim, result.research, clock(), result.verifiedCitationIds).also {
+                    Diagnostics.record(DiagnosticEvent.CLAIM_DECISION,
+                        result.research.assessment?.ordinal?.plus(1) ?: 0,
+                        it.verdict?.ordinal?.plus(1) ?: 0, result.research.evidence.size)
+                }
             } catch (e: ProviderFailure) {
                 // A single malformed evidence response must not erase the other findings.
                 // Network, plan/quota and login failures still pause and preserve the job.
@@ -129,7 +143,7 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
             while (active < concurrency && next < pending.size && !stopDispatch.get()) {
                 val index = next++
                 active++
-                launch {
+                launch { Diagnostics.claim(index+1) {
                     val result = try {
                         if (stopDispatch.get()) Outcome(index) else {
                             Diagnostics.record(DiagnosticEvent.CLAIM_REQUEST_START, index+1, concurrency)
@@ -144,7 +158,7 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                         Outcome(index, failure=e)
                     }
                     outcomes.send(result)
-                }
+                } }
             }
         }
         try {
