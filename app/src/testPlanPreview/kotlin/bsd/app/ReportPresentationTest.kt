@@ -45,4 +45,21 @@ class ReportPresentationTest {
         assertEquals("A kutatás nem jutott következtetésre.",hu.decision("research_not_closed"))
         assertNull(en.decision("arbitrary_provider_response"))
     }
+
+    @Test fun onlySubstantiatedGetsTheGreenCheckInEitherLanguage() {
+        for (copy in listOf(en, hu)) for (verdict in Verdict.entries + listOf(null)) {
+            val icon = if (verdict == Verdict.SUBSTANTIATED) "\u2705" else "\uD83D\uDCA9"
+            assertEquals(icon + " " + copy.verdict(verdict), copy.claimBadge(verdict))
+            assertTrue(copy.claimExplanation(verdict,"legacy_unknown_code").isNotBlank())
+        }
+    }
+
+    @Test fun evidenceGapIsNotDisplayedAsRefutation() {
+        assertEquals("Not enough verified evidence for a verdict.",
+            en.claimExplanation(null,"insufficient_validated_evidence"))
+        assertEquals("Verified evidence contradicts the claim.",
+            en.claimExplanation(Verdict.CONTRADICTED,"validated_refutation"))
+        assertEquals("Az állítást nem sikerült igazolni.",hu.claimExplanation(null,"legacy_unknown_code"))
+        assertTrue(job.findings.none { it.flagged }) // Claim badge does not change overall report flag.
+    }
 }

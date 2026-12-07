@@ -82,7 +82,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 VerdictBadge(f,c)
                 Text(f.claim.original,style=MaterialTheme.typography.titleMedium)
-                c.decision(f.decisionReason)?.let { Text(it,style=MaterialTheme.typography.bodyMedium) }
+                Text(c.claimExplanation(f.verdict,f.decisionReason),style=MaterialTheme.typography.bodyMedium)
                 Text(c.t("Claim details","Állítás részletei"),color=MaterialTheme.colorScheme.primary)
             }
         }
@@ -114,9 +114,8 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
             VerdictBadge(finding,c)
             Text(finding.claim.original,style=MaterialTheme.typography.titleMedium)
             finding.claim.interpretation?.let { Text(c.t("Implied meaning: ","Sugallt jelentés: ")+it) }
-            Text(if(finding.verdict==null) c.t("Why no verdict?","Miért nincs minősítés?")
-                else c.t("Why this verdict?","Miért ez a minősítés?"),style=MaterialTheme.typography.titleSmall)
-            c.decision(finding.decisionReason)?.let { Text(it) }
+            Text(c.t("Explanation","Indoklás"),style=MaterialTheme.typography.titleSmall)
+            Text(c.claimExplanation(finding.verdict,finding.decisionReason))
             if(finding.research.rationale.isNotBlank()) Text(finding.research.rationale)
             if(finding.research.uncertainty.isNotBlank() && finding.research.uncertainty!="research_response_inconclusive") {
                 Text(c.t("Applicability and uncertainty","Alkalmazhatóság és bizonytalanság"),style=MaterialTheme.typography.titleSmall)
@@ -146,7 +145,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         Verdict.CONTRADICTED,Verdict.UNSUBSTANTIATED -> Color(0xFF993F30)
         Verdict.UNVERIFIABLE,null -> Color(0xFF475D76)
     }
-    StatusBadge(c.verdict(finding.verdict),tint)
+    StatusBadge(c.claimBadge(finding.verdict),tint)
 }
 
 @Composable private fun StatusBadge(label:String,tint:Color) {

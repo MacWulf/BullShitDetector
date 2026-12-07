@@ -16,5 +16,7 @@ Approval: User approved implementation and testing on 2026-12-07; ties to BSD-53
 ## Test procedure
 
 - JVM/provider fixture locks eight claims and exercises 1, 2, 4 and 8. Also exercises timeout, quota, cancellation, report order, display-text duplication and distinct conditions.
-- Plan Preview build can select a cap via `-PbsdPreviewClaimConcurrency=1|2|4|8` (defaults to 1 until live evidence supports a change).
+- Plan Preview build can select a cap via `-PbsdPreviewClaimConcurrency=1|2|4|8` (default 8 for private preview only, measured in BSD-53; other variants remain at 1).
 - Private Android instrumentation: build test APK via `:app:assemblePlanPreviewAndroidTest -PbsdPlanInstrumentation=true`; use only a test emulator with an already authorized Luna session, no queued/in-flight user job and enough plan capacity. Select test `bsd.app.ClaimConcurrencyLiveTest` with `bsdLiveClaimBenchmark=true` and `bsdClaimConcurrency=1|2|4|8` instrumentation arguments. Eight fixed claims from the same public UK Coca-Cola Zero Sugar product page; no photos, no saved user report, no credential egress beyond the official transport. Record peak overlapping research calls, elapsed/first-save times, deadlines, quota and number of saved results. Start with one parallel wave and stop or step down if a quota limit appears. Fixture outcomes are not a validation of evidence quality or live throughput.
+
+Live Luna emulator, same eight claims, one trial per setting: 1 = 238.239 s; 2 = 132.996 s; 4 = 84.095 s; 8 = 46.643 s. All four saved 8/8, with zero observed deadlines or quota failures. See BSD-53 comment 21392. This is not a general production capacity result.

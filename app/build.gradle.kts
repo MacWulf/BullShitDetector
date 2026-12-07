@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
-val previewClaimConcurrency = providers.gradleProperty("bsdPreviewClaimConcurrency").orNull ?: "1"
+val previewClaimConcurrency = providers.gradleProperty("bsdPreviewClaimConcurrency").orNull ?: "8"
 require(previewClaimConcurrency in setOf("1", "2", "4", "8"))
 val liveEnabled=providers.gradleProperty("bsdOpenAiLiveEnabled").orNull=="true"
 val oidcClient=providers.gradleProperty("bsdOpenAiClientId").orNull.orEmpty()

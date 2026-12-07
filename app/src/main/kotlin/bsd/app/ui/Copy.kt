@@ -15,6 +15,14 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         Verdict.UNVERIFIABLE -> t("Unverifiable","Ellenőrizhetetlen")
         null -> t("Not resolved","Nem lezárt")
     }
+    /** Display policy for already evaluated findings; never changes the evidence verdict. */
+    fun claimBadge(v:Verdict?):String = (if(v==Verdict.SUBSTANTIATED) "\u2705" else "\uD83D\uDCA9") + " " + verdict(v)
+    fun claimExplanation(v:Verdict?,reason:String):String = decision(reason) ?: when(v) {
+        Verdict.SUBSTANTIATED -> t("Verified evidence supports the claim.", "Igazolt bizonyíték támasztja alá az állítást.")
+        Verdict.CONTRADICTED -> t("Verified evidence contradicts the claim.", "Igazolt bizonyíték cáfolja az állítást.")
+        Verdict.MISLEADING -> t("The claim gives a misleading impression.", "Az állítás félrevezető benyomást kelt.")
+        Verdict.UNSUBSTANTIATED, Verdict.UNVERIFIABLE, null -> t("The claim could not be substantiated.", "Az állítást nem sikerült igazolni.")
+    }
     /** UI-only classification, also valid for reports saved before message codes existed. */
     fun reportCompletion(job:AnalysisJob):ReportCompletion? = when {
         job.stage!=JobStage.COMPLETE -> null
