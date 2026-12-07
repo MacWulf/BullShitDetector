@@ -1,4 +1,6 @@
-# BSD-67: scoped evidence policy (private preview)
+# BSD-67: scoped evidence policy (rejected experiment)
+
+Live acceptance failed: 38 negative icons, zero positive; at least 17 positive proposals were overridden. Rule version 8 removes this gate and restores BSD-66 behavior. Keep the optional subject and evidence types for decoding historical reports only.
 
 Compare with the BSD-66 baseline, not the pre-audit negative-only results. Reuse DecisionEngine, source attestation, evidence applicability and the fake Responses transport; add one optional subject to the existing research result and one evidence kind for certification. No new model/request, source finder, or list of products. Rule version 7 namespaces local knowledge; old serialized reports can still be opened. BSD-66 remains a separate baseline commit.
 

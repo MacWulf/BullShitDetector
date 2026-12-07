@@ -170,7 +170,6 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             Csak ténylegesen elért forrásokra hivatkozz, a közös hivatkozási formátum szerint. A JSON szerkezete:
 
             {
-              "subject": "DECLARED_DATA|VERIFIED_ATTRIBUTE|EFFECT|OTHER",
               "category": "egy megengedett kategória",
               "rationale": "rövid, konkrét indoklás",
               "uncertainty": "a bizonyíték korlátai, opcionális",
@@ -178,11 +177,11 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
                 "source": {
                   "url": "E1",
                   "title": "forrás címe",
-                  "kind": "REGULATOR|STANDARD|INDEPENDENT_STUDY|INDEPENDENT_TEST|MANUFACTURER|RETAILER|CERTIFIER|OTHER",
+                  "kind": "REGULATOR|STANDARD|INDEPENDENT_STUDY|INDEPENDENT_TEST|MANUFACTURER|RETAILER|OTHER",
                   "excerpt": "releváns megfigyelés"
                 },
                 "direction": "SUPPORT|REFUTE|MISLEAD|NEUTRAL",
-                "kind": "PRINCIPLE|SCIENCE|PRODUCT_SPEC|PRICE|CERTIFICATION",
+                "kind": "PRINCIPLE|SCIENCE|PRODUCT_SPEC|PRICE",
                 "independent": false,
                 "relevant": false,
                 "applicable": false,
@@ -198,8 +197,6 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             }
 
             A felsorolt értékekből mezőnként egyet adj meg; a jelzőket a bizonyíték szerint töltsd ki. Gyártói forrást akkor se jelölj függetlennek, ha az adott állításhoz elegendő. Az examined tömbbe a megvizsgált forrásokat tedd, a source mezővel azonos szerkezetben. Ha nincs megfelelő elem, használj üres tömböt. A konkrét problémakategóriát alátámasztó forráscímkéket az issueSourceRefs mezőbe tedd. EVIDENCE_MISMATCH esetén a nem alkalmazható bizonyíték legyen NEUTRAL, applicable=false, és indokold az eltérést. Koncentráció-összehasonlításnál a comparison mezőben add meg: productAmount, productBasis, referenceAmount, referenceBasis, amountUnit, basisUnit, claimedGreaterConcentration. Tudományos bizonyítéknál adj indokolt reviewBy időpontot epoch milliszekundumban.
-
-            Set subject from the original claim, independently of the sources found. DECLARED_DATA reports a directly stated product fact (label, ingredient list, or specification); a marketing sentence repeated by the manufacturer is not declared data. VERIFIED_ATTRIBUTE needs direct verification or an in-scope third-party certificate. EFFECT promises an outcome, even if it is only implied; a label or certificate is not proof of an effect. Use CERTIFIER and CERTIFICATION only for a trustworthy certifying body's actual record, not a logo or a seller's description of one. Use applicable=false for a different variant, batch, condition or scope. Use SCIENCE only for research that directly tests or substantiates the effect in the stated scope. If subject is unclear, use OTHER; never change subject to get a positive verdict.
 
             A rationale legyen nem üres; az uncertainty, conditions, metric, comparison és forrástömbök opcionálisak. Az érdemi korlátot az indoklásban jelezd. Ne adj vissza azonosítókat vagy időbélyegeket; ezeket az alkalmazás adja. Az eredeti idézeteket őrizd meg; az indoklást és a korlátokat a riport nyelvén írd. Ne adj vissza technikai állapotot, hibakódot vagy kategórialistát. A „Check not complete” állapotot az alkalmazás kezeli.
         """.trimIndent(),
@@ -239,7 +236,7 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
         // The transport already verified completion and observed web use. Unattested
         // citations are unusable evidence, not proof the request failed technically.
         return ResearchResult(Research(evidence,examined,Closure.SUFFICIENT,raw.rationale,raw.uncertainty.asText().orEmpty(),
-            observation,raw.category,ClaimSubject.entries.firstOrNull { it.name==raw.subject.asText() }),r.citations.map{it.url}.toSet())
+            observation,raw.category),r.citations.map{it.url}.toSet())
     }
 }
 

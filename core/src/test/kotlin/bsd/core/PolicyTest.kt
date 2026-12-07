@@ -10,6 +10,18 @@ class PolicyTest {
     private val facts=ComparisonFacts("15","150","10","100","g","g",true)
     private fun e(direction:Direction)=Evidence(c.id,p.id,s,direction,EvidenceKind.PRODUCT_SPEC,true,true,true,true,c.conditions,"fixture",comparison=facts)
     private fun result(vararg e:Evidence,closure:Closure=Closure.SUFFICIENT)=Research(e.toList(),listOf(s),closure,"fixture search","fixture uncertainty")
+    @Test fun historicalScopedReportsRemainReadableAfterRemovingTheGate() {
+        val old=e(Direction.SUPPORT).copy(source=s.copy(kind=SourceKind.CERTIFIER),kind=EvidenceKind.CERTIFICATION)
+        val oldFinding=Finding(c,Verdict.SUBSTANTIATED,result(old).copy(subject=ClaimSubject.VERIFIED_ATTRIBUTE),
+            "bsd-universal-draft-7",2,decisionReason="validated_support")
+        val json=kotlinx.serialization.json.Json
+        val saved=json.encodeToString(Finding.serializer(),oldFinding)
+        assertEquals(oldFinding,json.decodeFromString(Finding.serializer(),saved))
+        assertEquals(Verdict.SUBSTANTIATED,DecisionEngine().evaluate(c,result(e(Direction.SUPPORT)
+            .copy(source=s.copy(kind=SourceKind.MANUFACTURER),independent=false)).copy(subject=ClaimSubject.EFFECT),
+            2,setOf("s1")).verdict)
+        assertNotEquals(oldFinding.ruleVersion,DecisionEngine().ruleVersion)
+    }
     @Test fun canonicalIdentityIgnoresOptionalBarcodeAndLanguage() {
         assertEquals(p.id,p.copy(brand=" BRAND ",gtin="1234567890123").id)
         assertNotEquals(p.id,p.copy(variant="100g").id)
@@ -46,8 +58,8 @@ class PolicyTest {
         assertEquals(Verdict.SUBSTANTIATED,engine.evaluate(c,result(e(Direction.SUPPORT)),2,setOf("s1")).verdict)
         val manufacturer=e(Direction.SUPPORT).copy(source=s.copy(kind=SourceKind.MANUFACTURER),independent=false)
         val label=engine.evaluate(c,result(manufacturer),2,setOf("s1"))
-        assertEquals(Verdict.UNSUBSTANTIATED,label.verdict)
-        assertTrue(label.research.evidence.isEmpty())
+        assertEquals(Verdict.SUBSTANTIATED,label.verdict)
+        assertEquals(listOf(manufacturer),label.research.evidence)
     }
 
     @Test fun genuinelyIncompleteChecksRemainUnresolvedEvenWithConflictingEvidence() {

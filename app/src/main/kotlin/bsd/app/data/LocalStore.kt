@@ -71,7 +71,7 @@ class LocalKnowledge(private val dao: KnowledgeDao, private val account: String)
             if(record.approvedAt<=0 || record.approvedAt>at || record.approvalRef.isBlank() || record.ruleVersion!=DecisionEngine().ruleVersion) return null
             val r = codec.decodeFromString<Research>(record.evidence)
             val ids = codec.decodeFromString<Set<String>>(record.citationIds)
-            if (r.evidence.none { EvidencePolicy.applicable(it,claim,at,ids,r.subject) }) null
+            if (r.evidence.none { EvidencePolicy.applicable(it,claim,at,ids) }) null
             else ResearchResult(r,ids)
         }.getOrNull()
     }

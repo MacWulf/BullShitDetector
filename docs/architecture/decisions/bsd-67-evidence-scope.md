@@ -1,6 +1,6 @@
 # BSD-67: scope evidence to the claim subject
 
-**Status:** Selected for private preview after mock validation; not a release approval.
+**Status:** Rejected after live validation. See [the Jira test report](https://wolfprojects.atlassian.net/browse/BSD-67#comment-21417). Rule version 8 restores the BSD-66 policy without the source/subject gate. Old reports retain their original evidence and verdict.
 
 **Context:** The global independence gate rejected correct direct product data. Removing it (BSD-66) preserves a working baseline but cannot distinguish a manufacturer specification from a marketing claim judged TRUE on the wrong basis.
 

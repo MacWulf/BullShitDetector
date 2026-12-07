@@ -75,12 +75,12 @@ private suspend fun runEvidenceCase(
     conditions: String = "fixture", evidenceConditions: String = conditions,
     evidenceKind: EvidenceKind = EvidenceKind.PRODUCT_SPEC, reviewBy: Long? = null,
     direction: Direction = Direction.SUPPORT,
-    subject: ClaimSubject? = null,
+    evidenceExtra: Map<String, JsonElement> = emptyMap(), replyExtra: Map<String, JsonElement> = emptyMap(),
 ) {
     val c = makeClaim(label).copy(conditions=conditions)
     val rawEvidence = evidence(c).let {
         it.copy(source=it.source.copy(kind=kind,excerpt=excerpt),kind=evidenceKind,reviewBy=reviewBy,
-            direction=direction,independent=kind in setOf(SourceKind.INDEPENDENT_TEST,SourceKind.INDEPENDENT_STUDY,SourceKind.STANDARD,SourceKind.REGULATOR,SourceKind.CERTIFIER),
+            direction=direction,independent=kind in setOf(SourceKind.INDEPENDENT_TEST,SourceKind.INDEPENDENT_STUDY,SourceKind.STANDARD,SourceKind.REGULATOR),
             applicable=applicable,conditions=evidenceConditions)
     }
     val f=Fake()
@@ -90,7 +90,8 @@ private suspend fun runEvidenceCase(
         f.failure(FailureKind.NETWORK,"provider_timeout")
     } else {
         val response=json.encodeToJsonElement(ClaimResearchReply(assessment,"Research rationale","",listOf(rawEvidence),listOf(rawEvidence.source))).jsonObject
-        val body=JsonObject(response + listOfNotNull(subject?.let { "subject" to JsonPrimitive(it.name) }).toMap())
+        val body=JsonObject(response + replyExtra + ("evidence" to JsonArray(listOf(
+            JsonObject(json.encodeToJsonElement(rawEvidence).jsonObject + evidenceExtra)))))
         f.response(body.toString(),if(attested) verified else emptySet())
     }
     val s=state(InputKind.LINK)
@@ -107,60 +108,17 @@ private suspend fun runEvidenceCase(
     println("PASS: $label -> ${expected ?: "retryable timeout"}")
 }
 
-@Test fun evidencePolicyBaselineRegressionFiveFullMockedAnalyses() = runBlocking {
+@Test fun withoutBlanketSourceFilterFiveFullMockedAnalyses() = runBlocking {
     runEvidenceCase("Nutrition panel: 0 g sugars per 100 g",SourceKind.MANUFACTURER,
-        "Sugars: 0 g per 100 g",ClaimAssessment.TRUE,Verdict.SUBSTANTIATED,subject=ClaimSubject.DECLARED_DATA)
+        "Sugars: 0 g per 100 g",ClaimAssessment.TRUE,Verdict.SUBSTANTIATED)
     runEvidenceCase("Device dimensions quoted from manual",SourceKind.MANUFACTURER,
-        "Device width: 18 cm",ClaimAssessment.TRUE,Verdict.SUBSTANTIATED,subject=ClaimSubject.DECLARED_DATA)
+        "Device width: 18 cm",ClaimAssessment.TRUE,Verdict.SUBSTANTIATED)
     runEvidenceCase("Advertised health effect without support",SourceKind.MANUFACTURER,
         "Advertiser repeats the claimed effect",ClaimAssessment.NO_EVIDENCE,Verdict.UNSUBSTANTIATED)
     runEvidenceCase("Citation not returned by search",SourceKind.INDEPENDENT_TEST,
         "Measured performance",ClaimAssessment.TRUE,Verdict.UNSUBSTANTIATED,attested=false)
     runEvidenceCase("Research times out",SourceKind.MANUFACTURER,
         "Unused",ClaimAssessment.TRUE,null,timeout=true)
-}
-@Test fun scopedEvidencePolicyRealWorldInspiredMockedAnalyses()=runBlocking {
-    val declared=ClaimSubject.DECLARED_DATA
-    val verifiedProperty=ClaimSubject.VERIFIED_ATTRIBUTE
-    val effect=ClaimSubject.EFFECT
-    val positive=Verdict.SUBSTANTIATED
-    val negative=Verdict.UNSUBSTANTIATED
-    val proposed=ClaimAssessment.TRUE
-    val maker=SourceKind.MANUFACTURER
-    val certifier=SourceKind.CERTIFIER
-    // Recorded/reconstructed source passages, not a live verdict on any real product.
-    runEvidenceCase("TST + GH: sugar-free, label says 0 g/100 g",maker,
-        "0 g sugars per 100 g dry powder",proposed,positive,subject=declared)
-    runEvidenceCase("TST + GH: label lists D-aspartic acid",maker,
-        "D-aspartic acid is in the ingredient list",proposed,positive,subject=declared)
-    runEvidenceCase("TST + GH: increases testosterone based on the label",maker,
-        "Label lists zinc and D-aspartic acid",proposed,negative,subject=effect)
-    runEvidenceCase("TST + GH: GMO-free logo without a test or registry",maker,
-        "Seller page says GMO FREE",proposed,negative,subject=verifiedProperty)
-    runEvidenceCase("OlyLife-style wellness wand: declared warmth setting",maker,
-        "Listed feature: controlled warmth",proposed,positive,subject=declared)
-    runEvidenceCase("OlyLife-style wellness wand: improves recovery based on a manual",maker,
-        "Manual describes the warmth setting",proposed,negative,subject=effect)
-    runEvidenceCase("Phone: IP68 at the stated depth and duration",maker,
-        "IP68, maximum depth 6 metres for up to 30 minutes",proposed,positive,subject=declared,
-        conditions="6 metres for 30 minutes")
-    runEvidenceCase("Phone: different model variant in the retrieved manual",maker,
-        "Spec for another model family",proposed,negative,subject=declared,applicable=false)
-    runEvidenceCase("Refrigerator: Energy Star listing for the exact model",certifier,
-        "Matching model in the live certification register (mock)",proposed,positive,subject=verifiedProperty,
-        evidenceKind=EvidenceKind.CERTIFICATION,reviewBy=300)
-    runEvidenceCase("Refrigerator: discontinued model with expired certification",certifier,
-        "Matching product but former entry is expired",proposed,negative,subject=verifiedProperty,
-        evidenceKind=EvidenceKind.CERTIFICATION,reviewBy=199)
-    runEvidenceCase("Refrigerator: official-looking sticker quoted only by retailer",SourceKind.RETAILER,
-        "Store repeats ENERGY STAR claim; no matching certificate",proposed,negative,subject=verifiedProperty,
-        evidenceKind=EvidenceKind.CERTIFICATION)
-    runEvidenceCase("Medical device advertising: certificate cited for an unrelated benefit",certifier,
-        "Registry entry is for electrical standards",proposed,negative,subject=effect,
-        evidenceKind=EvidenceKind.CERTIFICATION)
-    runEvidenceCase("Therapy: direct independent trial tests the promised outcome in the stated scope",
-        SourceKind.INDEPENDENT_STUDY,"Trial measured the stated outcome under matching conditions",proposed,
-        positive,subject=effect,evidenceKind=EvidenceKind.SCIENCE,reviewBy=300)
 }
 @Test fun optionalFieldsDoNotBreakReportOrManufactureSupport() = runBlocking {
     val s=state(InputKind.LINK)
@@ -241,7 +199,7 @@ private suspend fun runEvidenceCase(
     val researchInstructions=instructions.substringAfter('\n').substringBefore("\nIn the final answer,")
     val digest=java.security.MessageDigest.getInstance("SHA-256")
         .digest(researchInstructions.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
-    check(digest=="7cee4502daca637e8efd26ce953476cfa4cb257dba224c3dd6de2c06c84f81f8")
+    check(digest=="49dce6dd06c8c7d9b44996e316563b7b35759bdde940666e0b32f73d340fc371")
     check(f.webFlags==listOf(true) && result.research.assessment==ClaimAssessment.NO_EVIDENCE)
 }
 @Test fun wrappedTimeoutAfterFirstClaimPausesAndResumesSameJob() = runBlocking {
