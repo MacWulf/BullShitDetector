@@ -6,7 +6,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.serializer
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.JsonPrimitive
 
 // Adapter-side grant obtained only through a registered, officially supported OAuth client.
@@ -31,16 +34,26 @@ interface OfficialResponsesTransport {
 }
 @Serializable private data class IdentificationDto(val candidates:List<IdentificationCandidate>,val definitive:Boolean)
 @Serializable private data class IdentificationCandidate(
-    val brand:String, val name:String, val variant:JsonElement?=null,
-    val gtin:String?=null, val provenance:List<String> = emptyList()
+    val brand:JsonElement?=null, val name:String, val variant:JsonElement?=null,
+    val gtin:JsonElement?=null, val provenance:List<String> = emptyList()
 ) {
     // The tolerant field ends at this boundary. Downstream Product remains non-nullable.
-    fun toProduct():Product = Product(brand,name,
+    fun toProduct():Product = Product(brand.asText() ?: "Brand not specified",name,
         (variant as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
             ?: "Variant not specified",
-        gtin,provenance)
+        gtin.asText()?.takeIf { it.matches(Regex("[0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14}")) },provenance)
 }
-@Serializable private data class ClaimsDto(val claims:List<Claim>)
+@Serializable private data class ClaimsDto(val claims:List<JsonElement>)
+@Serializable private data class ResearchWire(
+    val category: ClaimAssessment, val rationale: String, val uncertainty: JsonElement? = null,
+    val evidence: JsonElement? = null, val examined: JsonElement? = null, val issueSourceRefs: JsonElement? = null
+)
+private fun JsonElement?.asText():String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotBlank() }
+private fun JsonElement?.items():List<JsonElement> = (this as? JsonArray).orEmpty()
+private fun JsonElement?.conditionsText():String? = asText() ?: (this as? JsonArray)?.let { ary ->
+    ary.map { it.asText() ?: return@let null }.joinToString("; ").takeIf { it.isNotEmpty() }
+}
 @Serializable internal data class ClaimResearchReply(
     val category: ClaimAssessment, val rationale: String, val uncertainty: String,
     val evidence: List<Evidence>, val examined: List<Source>, val issueSourceRefs: List<String> = emptyList()
@@ -76,7 +89,7 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
     }
     override suspend fun identify(input:ProductInput,model:String,context:ResearchContext):Identification {
         require(InputPolicy.valid(input))
-        val r=call(context,model,"""Identify the consumer product and any known variant. Use a string for a supported variant, otherwise null; missing variant information does not alone make a clearly identified product uncertain. If product identity is uncertain or multiple distinct variants are plausible, list candidates and set definitive=false. JSON: {"candidates":[{"brand":"...","name":"...","variant":"...","gtin":null,"provenance":["https://..."]}],"definitive":false}. For photos only, record visible packaging using provenance "photo:visible". For names/links all candidate URLs must have actual citations. Do not treat different sizes or models as the same.""",
+        val r=call(context,model,"""Identify the consumer product and any known variant. Use a string for a supported brand and variant, otherwise null; do not guess a GTIN; missing variant information does not alone make a clearly identified product uncertain. If product identity is uncertain or multiple distinct variants are plausible, list candidates and set definitive=false. JSON: {"candidates":[{"brand":"...","name":"...","variant":"...","gtin":null,"provenance":["https://..."]}],"definitive":false}. For photos only, record visible packaging using provenance "photo:visible". For names/links all candidate URLs must have actual citations. Do not treat different sizes or models as the same.""",
             if(input.kind==InputKind.PHOTO) "Identify visible product and claims on supplied photo." else json.encodeToString(input),
             if(input.kind==InputKind.PHOTO) input.value else null)
         val dto=parse<IdentificationDto>(r.text,ResponseStage.IDENTIFICATION)
@@ -98,20 +111,30 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
         val photo=input.kind==InputKind.PHOTO
         val scope=if(photo) "Read only the supplied photograph. Extract explicit, legible, checkable claims without using outside information. Use photo:visible as source. If no claim is legible return {\"claims\":[]}. Do not infer nutrition, ingredients, or suitability from the product name or graphics."
             else "Extract exact explicit claims and separately labeled implicit interpretations from cited product information."
-        val r=call(context,model,scope+"\n"+"""Never treat a product title, flavor or package size alone as a marketing claim. Return each distinct checkable assertion once; merge repeated wording only when the meaning, dosage, target population and conditions are equivalent. Keep separate assertions separate. JSON {"claims":[{"productId":"provided id","original":"verbatim","interpretation":null,"implicit":false,"pillar":"MISLEADING_TRUTH|PSEUDOSCIENCE|UNSUPPORTED_CLAIM","source":"source label or photo:visible","capturedAt":1,"conditions":"specific applicability","canonical":"semantic claim","synonyms":[]}]}. Use the provided productId exactly.""",
-            json.encodeToString(product)+"\nProductId: "+product.id,
+        val r=call(context,model,scope+"\n"+"""Never treat a product title alone as a marketing claim. Return each distinct checkable assertion once; keep claims with different material conditions separate. Each entry must include the original quote and its source label. For an implicit claim also include the interpretation; if unclear, don't invent one. Conditions, canonical paraphrase, pillar and synonyms are optional. If conditions are unknown or irrelevant, omit them; preserve conditions actually stated in the source. Never output product IDs or timestamps. JSON {"claims":[{"original":"verbatim","source":"source label or photo:visible","interpretation":null,"implicit":false,"pillar":"MISLEADING_TRUTH|PSEUDOSCIENCE|UNSUPPORTED_CLAIM","conditions":"specific applicability","canonical":"semantic claim","synonyms":[]}]}.""",
+            json.encodeToString(product),
             if(photo) input.value else null,web=!photo)
-        val cited=r.citations.map{it.url}.toSet()
         val parsed = parse<ClaimsDto>(r.text,ResponseStage.EXTRACTION)
-        if (input.kind!=InputKind.PHOTO && cited.isEmpty())
+        if (!photo && r.citations.isEmpty())
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"missing_verified_sources")
-        return parsed.claims.map { claim ->
-            val source=if (input.kind==InputKind.PHOTO && claim.source=="photo:visible") claim.source
-                else r.source(claim.source)?.url ?: throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_claim_provenance")
-            claim.copy(source=source,capturedAt=now())
-        }.also { list ->
-            if(list.any { !it.valid() || it.productId!=product.id })
-                throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_claim_provenance")
+        return parsed.claims.mapNotNull { item ->
+            val obj=item as? JsonObject ?: throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_structured_output")
+            val original=obj["original"].asText() ?: throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_structured_output")
+            val ref=obj["source"].asText() ?: throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_claim_provenance")
+            val source=if (photo && ref=="photo:visible") ref
+                else r.source(ref)?.url ?: throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_claim_provenance")
+            val interpretation=obj["interpretation"].asText()
+            val explicitFlag=(obj["implicit"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+            val implicit=explicitFlag ?: (interpretation != null)
+            if (implicit && interpretation==null) return@mapNotNull null // no checkable inferred proposition
+            Claim(product.id,original,interpretation,implicit,
+                Pillar.entries.firstOrNull { it.name==obj["pillar"].asText() } ?: Pillar.UNSUPPORTED_CLAIM,
+                source,now(),obj["conditions"].conditionsText().orEmpty(),
+                obj["canonical"].asText() ?: interpretation?.takeIf { implicit } ?: original,
+                obj["synonyms"].items().mapNotNull { it.asText() })
+        }.also {
+            if (parsed.claims.isNotEmpty() && it.isEmpty())
+                throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_structured_output")
         }
     }
     override suspend fun research(claim:Claim,model:String,context:ResearchContext):ResearchResult {
@@ -149,17 +172,13 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             {
               "category": "egy megengedett kategória",
               "rationale": "rövid, konkrét indoklás",
-              "uncertainty": "a bizonyíték korlátai",
+              "uncertainty": "a bizonyíték korlátai, opcionális",
               "evidence": [{
-                "claimId": "megadott állításazonosító",
-                "productId": "megadott termékazonosító",
                 "source": {
                   "url": "E1",
                   "title": "forrás címe",
-                  "retrievedAt": 1,
                   "kind": "REGULATOR|STANDARD|INDEPENDENT_STUDY|INDEPENDENT_TEST|MANUFACTURER|RETAILER|OTHER",
-                  "excerpt": "releváns megfigyelés",
-                  "citationId": "E1"
+                  "excerpt": "releváns megfigyelés"
                 },
                 "direction": "SUPPORT|REFUTE|MISLEAD|NEUTRAL",
                 "kind": "PRINCIPLE|SCIENCE|PRODUCT_SPEC|PRICE",
@@ -170,8 +189,6 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
                 "conditions": "alkalmazhatósági feltételek",
                 "uncertainty": "korlátok",
                 "reviewBy": null,
-                "version": 1,
-                "revoked": false,
                 "metric": null,
                 "comparison": null
               }],
@@ -181,35 +198,44 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
 
             A felsorolt értékekből mezőnként egyet adj meg; a jelzőket a bizonyíték szerint töltsd ki. Gyártói forrást akkor se jelölj függetlennek, ha az adott állításhoz elegendő. Az examined tömbbe a megvizsgált forrásokat tedd, a source mezővel azonos szerkezetben. Ha nincs megfelelő elem, használj üres tömböt. A konkrét problémakategóriát alátámasztó forráscímkéket az issueSourceRefs mezőbe tedd. EVIDENCE_MISMATCH esetén a nem alkalmazható bizonyíték legyen NEUTRAL, applicable=false, és indokold az eltérést. Koncentráció-összehasonlításnál a comparison mezőben add meg: productAmount, productBasis, referenceAmount, referenceBasis, amountUnit, basisUnit, claimedGreaterConcentration. Tudományos bizonyítéknál adj indokolt reviewBy időpontot epoch milliszekundumban.
 
-            A rationale és az uncertainty ne legyen üres. Az eredeti idézeteket őrizd meg; az indoklást és a korlátokat a riport nyelvén írd. Ne adj vissza technikai állapotot, hibakódot vagy kategórialistát. A „Check not complete” állapotot az alkalmazás kezeli.
+            A rationale legyen nem üres; az uncertainty, conditions, metric, comparison és forrástömbök opcionálisak. Az érdemi korlátot az indoklásban jelezd. Ne adj vissza azonosítókat vagy időbélyegeket; ezeket az alkalmazás adja. Az eredeti idézeteket őrizd meg; az indoklást és a korlátokat a riport nyelvén írd. Ne adj vissza technikai állapotot, hibakódot vagy kategórialistát. A „Check not complete” állapotot az alkalmazás kezeli.
         """.trimIndent(),
             json.encodeToString(claim)+"\nClaim ID: "+claim.id+"\nReport language: "+context.reportLanguage+"; preserve original quotations and write rationale/uncertainty in the report language.")
-        val raw=parse<ClaimResearchReply>(r.text,ResponseStage.RESEARCH)
-        if(raw.rationale.isBlank() || raw.uncertainty.isBlank()) {
-            reportSchema(ResponseStage.RESEARCH,SchemaProblem(SchemaFailure.OTHER,
-                if(raw.rationale.isBlank()) DiagnosticField.RATIONALE else DiagnosticField.UNCERTAINTY))
+        val raw=parse<ResearchWire>(r.text,ResponseStage.RESEARCH)
+        if(raw.rationale.isBlank()) {
+            reportSchema(ResponseStage.RESEARCH,SchemaProblem(SchemaFailure.OTHER,DiagnosticField.RATIONALE))
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_structured_output")
         }
-        fun attest(s:Source):Source? {
-            val actual=r.source(s.url) ?: return null
-            return s.copy(url=actual.url,title=actual.title.ifBlank{s.title},retrievedAt=now(),citationId=actual.url)
-                .takeIf(EvidencePolicy::sourceValid)
+        fun attest(rawSource:JsonElement?):Source? {
+            val obj=rawSource as? JsonObject ?: return null
+            val actual=obj["url"].asText()?.let(r::source) ?: return null
+            val excerpt=obj["excerpt"].asText() ?: return null
+            val kind=SourceKind.entries.firstOrNull { it.name==obj["kind"].asText() } ?: SourceKind.OTHER
+            return Source(actual.url,actual.title.ifBlank { obj["title"].asText() ?: "Source" },
+                now(),kind,excerpt,actual.url).takeIf(EvidencePolicy::sourceValid)
         }
-        val examined=raw.examined.mapNotNull(::attest)
-        val evidence=raw.evidence.mapNotNull { e ->
-            val s=attest(e.source) ?: return@mapNotNull null
-            if(e.claimId!=claim.id || e.productId!=claim.productId) return@mapNotNull null
-            e.copy(source=s)
+        val examined=raw.examined.items().mapNotNull(::attest)
+        val evidence=raw.evidence.items().mapNotNull { item ->
+            val obj=item as? JsonObject ?: return@mapNotNull null
+            val source=attest(obj["source"]) ?: return@mapNotNull null
+            val direction=Direction.entries.firstOrNull { it.name==obj["direction"].asText() } ?: return@mapNotNull null
+            val kind=EvidenceKind.entries.firstOrNull { it.name==obj["kind"].asText() } ?: return@mapNotNull null
+            fun flag(k:String)=(obj[k] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+            val review=(obj["reviewBy"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
+            val comparison=obj["comparison"]?.let { runCatching { json.decodeFromJsonElement(ComparisonFacts.serializer(),it) }.getOrNull() }
+            Evidence(claim.id,claim.productId,source,direction,kind,flag("independent"),flag("relevant"),flag("applicable"),
+                flag("qualityAdequate"),obj["conditions"].conditionsText().orEmpty(),obj["uncertainty"].asText().orEmpty(),
+                review,revoked=flag("revoked"),metric=obj["metric"].asText(),comparison=comparison)
         }
         val issue = raw.category.issue
-        val refs = raw.issueSourceRefs.takeIf { it.size in 1..8 }
-            ?.map { r.source(it)?.url }
+        val refs = raw.issueSourceRefs.items().takeIf { it.size in 1..8 }
+            ?.map { it.asText()?.let(r::source)?.url }
         val observation = if(issue != null && refs != null && refs.none { it == null })
             listOf(ClaimObservation(issue,refs.filterNotNull().distinct(),raw.rationale))
             else emptyList()
         // The transport already verified completion and observed web use. Unattested
         // citations are unusable evidence, not proof the request failed technically.
-        return ResearchResult(Research(evidence,examined,Closure.SUFFICIENT,raw.rationale,raw.uncertainty,
+        return ResearchResult(Research(evidence,examined,Closure.SUFFICIENT,raw.rationale,raw.uncertainty.asText().orEmpty(),
             observation,raw.category),r.citations.map{it.url}.toSet())
     }
 }

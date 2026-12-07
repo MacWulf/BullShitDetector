@@ -26,7 +26,7 @@ internal fun stableId(vararg values: String): String {
     val conditions: String, val canonical: String, val synonyms: List<String> = emptyList()) {
     val id: String get() = stableId(productId, canonical, implicit.toString(), conditions)
     fun valid() = productId.isNotBlank() && original.isNotBlank() && canonical.isNotBlank() &&
-        source.isNotBlank() && capturedAt > 0 && conditions.isNotBlank() &&
+        source.isNotBlank() && capturedAt > 0 &&
         (!implicit || !interpretation.isNullOrBlank())
 }
 @Serializable enum class SourceKind { MANUFACTURER, RETAILER, REGULATOR, STANDARD, INDEPENDENT_STUDY, INDEPENDENT_TEST, OTHER }

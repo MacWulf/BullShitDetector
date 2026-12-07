@@ -29,7 +29,7 @@ object EvidencePolicy {
             e.conditions != c.conditions || !e.relevant || !e.applicable || !e.qualityAdequate ||
             !e.independent || e.source.kind !in setOf(SourceKind.REGULATOR, SourceKind.STANDARD,
                 SourceKind.INDEPENDENT_STUDY, SourceKind.INDEPENDENT_TEST) ||
-            e.uncertainty.isBlank() || !sourceValid(e.source) || e.source.retrievedAt > now ||
+            !sourceValid(e.source) || e.source.retrievedAt > now ||
             e.source.citationId !in citations) return false
         return when(e.kind) {
             EvidenceKind.PRINCIPLE -> true
@@ -39,7 +39,7 @@ object EvidencePolicy {
         }
     }
 }
-class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-4") {
+class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-5") {
     // Research semantics provided by authorized adapter, not raw model JSON. Draft policy, no release approval.
     fun evaluate(claim: Claim, research: Research, now: Long, verifiedCitationIds: Set<String>): Finding {
         require(claim.valid())
@@ -49,7 +49,7 @@ class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-4") {
             .distinctBy { it.id }.sortedBy { it.id }
         val directions = accepted.map { it.direction }.toSet()
         val conflict = Direction.SUPPORT in directions && (Direction.REFUTE in directions || Direction.MISLEAD in directions)
-        val validResearch = research.rationale.isNotBlank() && research.uncertainty.isNotBlank()
+        val validResearch = research.rationale.isNotBlank()
         // A category proposal is not evidence. Keep only reasons attached to verified,
         // relevant research for this claim, and keep the original numeric comparison gate.
         val contextual = setOf(ClaimIssue.OVERSTATED, ClaimIssue.MISLEADING_IMPLICATION,

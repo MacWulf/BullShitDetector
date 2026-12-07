@@ -69,6 +69,38 @@ private suspend fun exec(s:MemoryStore,f:Fake,session:SessionPort=active) {
     Analyze(s,session,OpenAiResearchAdapter(f,{200}),EmptyKnowledge,DecisionEngine(),{200}).execute(code,code)
 }
 class FullFlowTest {
+@Test fun optionalFieldsDoNotBreakReportOrManufactureSupport() = runBlocking {
+    val s=state(InputKind.LINK)
+    val f=Fake()
+    val unqualified=c1.copy(conditions="")
+    val qualified=c2.copy(conditions="At setting 2")
+    f.response(idBody())
+    f.response(buildJsonObject {
+        put("claims",JsonArray(listOf(
+            buildJsonObject { put("original",c1.original);put("source",source);put("conditions",buildJsonObject { put("unused",true) });put("synonyms",false) },
+            buildJsonObject { put("original",c2.original);put("source",source);put("conditions",JsonArray(listOf(JsonPrimitive("At setting 2")))) }
+        )))
+    }.toString())
+    for(c in listOf(unqualified,qualified).sortedBy { it.id }) {
+        val supported=evidence(c)
+        val src=json.encodeToJsonElement(supported.source).jsonObject - setOf("retrievedAt","citationId")
+        val item=(json.encodeToJsonElement(supported).jsonObject - setOf("claimId","productId","conditions","uncertainty")) +
+            mapOf("source" to JsonObject(src),"comparison" to JsonPrimitive("malformed"))
+        f.response(buildJsonObject {
+            put("category","TRUE");put("rationale","Fixture verdict")
+            put("uncertainty",JsonNull);put("examined",false)
+            put("evidence",JsonArray(listOf(JsonNull,JsonObject(item))))
+        }.toString())
+    }
+    exec(s,f)
+    check(f.count==4 && s.job.stage==JobStage.COMPLETE && s.job.findings.size==2)
+    val findings=s.job.findings.associateBy { it.claim.original }
+    check(findings.getValue(c1.original).verdict==Verdict.SUBSTANTIATED)
+    check(findings.getValue(c2.original).verdict==Verdict.UNSUBSTANTIATED)
+    check(findings.getValue(c2.original).claim.conditions=="At setting 2")
+    check(s.job.claims.all { it.productId==product.id && it.capturedAt==200L })
+    check(json.decodeFromString<AnalysisJob>(json.encodeToString(s.job))==s.job)
+}
 @Test fun optionalVariantKeepsTheWholeFlowWorking() = runBlocking {
     val context=ResearchContext(code,code,"en")
     val options=listOf(null,JsonNull,JsonPrimitive(""),JsonPrimitive("   "),JsonArray(emptyList()),
@@ -108,7 +140,7 @@ class FullFlowTest {
     val failure=runCatching { OpenAiResearchAdapter(noSource,{200}).identify(ProductInput(InputKind.LINK,source),code,context) }.exceptionOrNull()
     check(failure is ProviderFailure && failure.message=="missing_verified_sources")
 }
-@Test fun productionResearchUsesTheLiveTestedPrompt() = runBlocking {
+@Test fun productionResearchUsesTheApprovedPrompt() = runBlocking {
     val f=Fake()
     f.response(researchBody(c1,ClaimAssessment.NO_EVIDENCE))
     val result=OpenAiResearchAdapter(f,{200}).research(c1,code,ResearchContext(code,code,"en"))
@@ -116,7 +148,7 @@ class FullFlowTest {
     val researchInstructions=instructions.substringAfter('\n').substringBefore("\nIn the final answer,")
     val digest=java.security.MessageDigest.getInstance("SHA-256")
         .digest(researchInstructions.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
-    check(digest=="d2ea9714376aa96dc4556c03bc8ca3d74451af473368d047cf2ee6f8d9f13011")
+    check(digest=="49dce6dd06c8c7d9b44996e316563b7b35759bdde940666e0b32f73d340fc371")
     check(f.webFlags==listOf(true) && result.research.assessment==ClaimAssessment.NO_EVIDENCE)
 }
 @Test fun wrappedTimeoutAfterFirstClaimPausesAndResumesSameJob() = runBlocking {
