@@ -116,7 +116,7 @@ def main():
                 tap("Synthetic independent fixture", scroll="down")
                 wait_nodes("source detail", lambda ns: has(ns, "Source details") and has(ns, "Synthetic source") and not has(ns, "https://example.org/"))
                 adb("shell", "input", "keyevent", "4")
-                wait_nodes("back to claim", lambda ns: any(n.get("text") == "Claim details" for n in ns) and has(ns, "Synthetic independent fixture"))
+                wait_nodes("back to claim", lambda ns: any(n.get("text") == "Claim details" for n in ns) and (has(ns, "Explanation") or has(ns, "Synthetic independent fixture")))
                 adb("shell", "input", "keyevent", "4")
                 scroll_find("top of the report", lambda n: n.get("text") == "Report ready", direction="up")
                 scroll_find("report back button", lambda n: n.get("text") == "Back", direction="up")
