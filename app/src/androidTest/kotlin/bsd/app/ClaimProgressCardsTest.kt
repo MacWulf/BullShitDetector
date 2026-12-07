@@ -56,7 +56,11 @@ class ClaimProgressCardsTest {
 
         compose.runOnIdle { state.value=active.copy(stage=JobStage.COMPLETE,findings=listOf(verified,unverified)) }
         gear(first).assertDoesNotExist()
-        compose.onNodeWithText("\uD83D\uDCA9 Not resolved",useUnmergedTree=true).assertIsDisplayed()
+        compose.onNodeWithText("Check not completed",useUnmergedTree=true).assertIsDisplayed()
+        compose.onNodeWithText("💩",substring=true,useUnmergedTree=true).assertDoesNotExist()
+        val resolved = unverified.copy(verdict=Verdict.UNSUBSTANTIATED,decisionReason="documented_search_no_support")
+        compose.runOnIdle { state.value=active.copy(stage=JobStage.COMPLETE,findings=listOf(verified,resolved)) }
+        compose.onNodeWithText("💩 No adequate evidence",useUnmergedTree=true).assertIsDisplayed()
         check(top(first)<top(last))
     }
 
@@ -72,12 +76,12 @@ class ClaimProgressCardsTest {
             JobStage.COMPLETE,product,claims,results)
         val state = mutableStateOf(job.copy(stage=JobStage.RESEARCHING,findings=emptyList()))
         compose.setContent { MaterialTheme { JobCard(state.value,Copy(false)) {} } }
-        compose.onNodeWithText("4x💩 2x✅",useUnmergedTree=true).assertDoesNotExist()
+        compose.onNodeWithText("3x💩 2x✅",useUnmergedTree=true).assertDoesNotExist()
         compose.runOnIdle { state.value=job }
         compose.onNodeWithText("Partial report",useUnmergedTree=true).assertIsDisplayed()
-        compose.onNodeWithText("4x💩 2x✅",useUnmergedTree=true).assertIsDisplayed()
-        compose.onNodeWithText("6 of 7 claims reviewed",useUnmergedTree=true).assertIsDisplayed()
-        compose.runOnIdle { state.value=job.copy(findings=listOf(results[3],results[4])) }
+        compose.onNodeWithText("3x💩 2x✅",useUnmergedTree=true).assertIsDisplayed()
+        compose.onNodeWithText("5 of 7 claims reviewed",useUnmergedTree=true).assertIsDisplayed()
+        compose.runOnIdle { state.value=job.copy(findings=listOf(results[2],results[4])) }
         compose.onNodeWithText("💩 ✅",useUnmergedTree=true).assertIsDisplayed()
     }
 }

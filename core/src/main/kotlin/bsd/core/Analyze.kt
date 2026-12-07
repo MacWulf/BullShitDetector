@@ -61,16 +61,16 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                 save(job.copy(claims=selected))
             }
             val model = job.model
-            val completed = job.findings.map { it.claim.id }.toSet()
+            val completed = job.resolvedFindings.keys
             val pending = job.claims.filterNot { it.id in completed }
             val failure = researchPending(pending, { evaluate(it, model, context) { checkSession(model) } }) { finding ->
                 // The coordinator is the sole writer; completion order cannot change report order.
-                save(job.copy(findings=(job.findings + finding).sortedBy { it.claim.id }))
+                save(job.copy(findings=(job.findings.filterNot { it.claim.id == finding.claim.id } + finding).sortedBy { it.claim.id }))
             }
             if (failure != null) throw failure
             val resultCode = when {
                 job.claims.isEmpty() -> "no_checkable_claims"
-                job.findings.any { it.verdict == null } -> "partial"
+                job.hasUnfinishedClaims -> "partial"
                 else -> null
             }
             if (resultCode=="no_checkable_claims") Diagnostics.record(DiagnosticEvent.NO_CHECKABLE_CLAIMS)
@@ -105,7 +105,9 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                 // A single malformed evidence response must not erase the other findings.
                 // Network, plan/quota and login failures still pause and preserve the job.
                 if(e.kind!=FailureKind.INVALID_RESPONSE || e.message !in setOf(
-                        "invalid_structured_output","missing_web_search","missing_verified_sources","model_refusal")) throw e
+                        "invalid_structured_output","missing_web_search","missing_verified_sources","model_refusal",
+                        "incomplete_response","stream_not_completed","incomplete_or_missing_search",
+                        "empty_structured_output")) throw e
                 Diagnostics.failure(e.kind,e.message)
                 Diagnostics.record(DiagnosticEvent.CLAIM_RESEARCH_INCONCLUSIVE)
                 val unresolved=Research(emptyList(),emptyList(),Closure.OPEN,"","research_response_inconclusive")

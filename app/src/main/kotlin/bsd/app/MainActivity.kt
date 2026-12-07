@@ -202,7 +202,7 @@ class MainActivity:ComponentActivity() {
                 if(detail==null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else {
-                    Report(detail,c,graph,fromHistory=tab==1,retryAvailable=active==null && !submitting,onRecheck=if(tab==1 && detail.stage==JobStage.COMPLETE && session!=null && active==null) ({
+                    Report(detail,c,graph,fromHistory=tab==1,retryAvailable=active==null && !submitting,onRecheck=if(tab==1 && detail.stage==JobStage.COMPLETE && !detail.canRetry && session!=null && active==null) ({
                         val previous=detail.input
                         discardPhoto()
                         inputKind=if(previous.kind==InputKind.LINK) InputKind.LINK.name else InputKind.NAME.name

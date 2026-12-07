@@ -7,24 +7,30 @@ enum class ReportCompletion { READY, PARTIAL, NO_CLAIMS }
 
 class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
     fun t(en:String, magyar:String)=if(hu) magyar else en
-    fun verdict(v:Verdict?)=when(v) {
-        Verdict.SUBSTANTIATED -> t("Substantiated","Alátámasztott")
-        Verdict.MISLEADING -> t("Misleading","Félrevezető")
-        Verdict.UNSUBSTANTIATED -> t("Unsubstantiated","Alátámasztatlan")
-        Verdict.CONTRADICTED -> t("Contradicted","Cáfolt")
-        Verdict.UNVERIFIABLE -> t("Unverifiable","Ellenőrizhetetlen")
-        null -> t("Not resolved","Nem lezárt")
-    }
     private val positiveIcon = "✅"
     private val otherIcon = "💩"
     private fun isSupported(v: Verdict?) = v == Verdict.SUBSTANTIATED
 
-    /** Display policy for already evaluated findings; never changes the evidence verdict. */
-    fun claimBadge(v:Verdict?):String = (if(isSupported(v)) positiveIcon else otherIcon) + " " + verdict(v)
+    fun issueLabel(issue: ClaimIssue): String = when(issue) {
+        ClaimIssue.NO_EVIDENCE -> t("No adequate evidence","Nincs megfelelő bizonyíték")
+        ClaimIssue.EVIDENCE_MISMATCH -> t("Evidence does not apply","Nem erre vonatkozik a bizonyíték")
+        ClaimIssue.OVERSTATED -> t("Overstated promise","Túlzó ígéret")
+        ClaimIssue.MISLEADING_IMPLICATION -> t("Misleading implication","Félrevezető sugallat")
+        ClaimIssue.MATERIAL_OMISSION -> t("Important condition omitted","Fontos feltétel elhallgatva")
+        ClaimIssue.MISLEADING_COMPARISON -> t("Misleading comparison","Félrevezető összehasonlítás")
+        ClaimIssue.MISLEADING_CREDENTIAL -> t("Misleading credibility cue","Megtévesztő hitelességi jelzés")
+        ClaimIssue.REFUTED -> t("Refuted claim","Cáfolt állítás")
+        ClaimIssue.OTHER -> t("Other","Egyéb")
+    }
+    fun checkIncomplete() = t("Check not completed","Az ellenőrzés nem fejeződött be")
+    fun claimBadge(finding: Finding): String = when {
+        !finding.resolved -> checkIncomplete()
+        isSupported(finding.verdict) -> positiveIcon + " " + t("Substantiated","Alátámasztott")
+        else -> otherIcon + " " + issueLabel(requireNotNull(finding.primaryIssue))
+    }
 
     fun verdictSummary(findings: List<Finding>): String? {
-        // Match the visible item cards: only one result per claim, never infer from a pending claim.
-        val visible = findings.associateBy { it.claim.id }.values
+        val visible = findings.associateBy { it.claim.id }.values.filter { it.resolved }
         val supported = visible.count { isSupported(it.verdict) }
         fun count(n: Int, icon: String) = when(n) {
             0 -> null
@@ -34,6 +40,9 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         return listOfNotNull(count(visible.size-supported,otherIcon),count(supported,positiveIcon))
             .takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
+    fun primaryExplanation(finding: Finding): String =
+        finding.research.observations.firstOrNull { it.issue == finding.primaryIssue }?.explanation
+            ?: claimExplanation(finding.verdict,finding.decisionReason)
     fun claimExplanation(v:Verdict?,reason:String):String = decision(reason) ?: when(v) {
         Verdict.SUBSTANTIATED -> t("Verified evidence supports the claim.", "Igazolt bizonyíték támasztja alá az állítást.")
         Verdict.CONTRADICTED -> t("Verified evidence contradicts the claim.", "Igazolt bizonyíték cáfolja az állítást.")
@@ -44,8 +53,7 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
     fun reportCompletion(job:AnalysisJob):ReportCompletion? = when {
         job.stage!=JobStage.COMPLETE -> null
         job.claims.isEmpty() || job.message=="no_checkable_claims" -> ReportCompletion.NO_CLAIMS
-        job.message=="partial" || job.findings.size < job.claims.size ||
-            job.findings.any { it.verdict==null } -> ReportCompletion.PARTIAL
+        job.hasUnfinishedClaims -> ReportCompletion.PARTIAL
         else -> ReportCompletion.READY
     }
 
@@ -58,7 +66,7 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
     }
 
     fun progress(job:AnalysisJob):String? = job.claims.size.takeIf { it>0 }?.let { total ->
-        val checked=job.findings.size
+        val checked=job.resolvedFindings.size
         t("$checked of $total claims reviewed","Átnézve: $checked / $total állítás")
     }
 
@@ -67,8 +75,8 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         if(job.stage==JobStage.COMPLETE) return when (reportCompletion(job)) {
             ReportCompletion.NO_CLAIMS -> t("No checkable claims were found; this is not a positive verdict.",
                 "Nem találtunk ellenőrizhető állítást. Ez nem pozitív minősítés.")
-            ReportCompletion.PARTIAL -> t("Some claims could not be verified or were not checked. Open the claims for details.",
-                "Néhány állítást nem sikerült igazolni, vagy nem ellenőriztünk. A részleteket az állításoknál találod.")
+            ReportCompletion.PARTIAL -> t("Some checks did not finish. Retry continues only the unfinished claims.",
+                "Néhány ellenőrzés nem fejeződött be. Az újrapróbálás csak ezeket folytatja.")
             else -> null
         }
         if(!job.stage.canRetry) return null
@@ -111,6 +119,10 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         "conflicting_evidence", "unresolved_conflict" -> t("The evidence is conflicting.", "A bizonyítékok ellentmondanak egymásnak.")
         "source_inaccessible" -> t("A source needed for verification was unavailable.", "Az ellenőrzéshez szükséges egyik forrás nem volt elérhető.")
         "validated_refutation" -> t("Verified evidence contradicts the claim.", "Igazolt bizonyíték cáfolja az állítást.")
+        "verified_evidence_mismatch" -> t("The cited evidence does not apply to this product or claim.",
+            "A hivatkozott bizonyíték nem erre a termékre vagy állításra vonatkozik.")
+        "validated_contextual_misleading" -> t("The cited evidence demonstrates a misleading presentation.",
+            "Az igazolt bizonyíték félrevezető bemutatást mutat.")
         "validated_misleading_comparison" -> t("The comparison is misleading on an equivalent basis.",
             "Azonos alapra vetítve az összehasonlítás félrevezető.")
         "validated_support" -> t("Verified evidence supports the claim.", "Igazolt bizonyíték támasztja alá az állítást.")

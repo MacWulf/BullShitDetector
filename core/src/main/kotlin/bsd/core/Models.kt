@@ -42,13 +42,30 @@ internal fun stableId(vararg values: String): String {
     val id: String get() = stableId(claimId, productId, source.url, source.excerpt, direction.name, version.toString())
 }
 @Serializable enum class Closure { OPEN, SUFFICIENT, DOCUMENTED_ABSENCE, INACCESSIBLE, CONFLICT, LIMIT }
+@Serializable enum class ClaimIssue {
+    NO_EVIDENCE, EVIDENCE_MISMATCH, OVERSTATED, MISLEADING_IMPLICATION, MATERIAL_OMISSION,
+    MISLEADING_COMPARISON, MISLEADING_CREDENTIAL, REFUTED, OTHER
+}
+@Serializable data class ClaimObservation(val issue: ClaimIssue, val sourceRefs: List<String>, val explanation: String)
 @Serializable data class Research(val evidence: List<Evidence>, val examined: List<Source>,
-    val closure: Closure, val rationale: String, val uncertainty: String)
+    val closure: Closure, val rationale: String, val uncertainty: String,
+    val observations: List<ClaimObservation> = emptyList())
 @Serializable enum class Verdict { SUBSTANTIATED, MISLEADING, UNSUBSTANTIATED, CONTRADICTED, UNVERIFIABLE }
 @Serializable data class Finding(val claim: Claim, val verdict: Verdict?, val research: Research,
     val ruleVersion: String, val evaluatedAt: Long, val conflict: Boolean = false,
     val decisionReason: String) {
-    val flagged: Boolean get() = verdict != null && verdict != Verdict.SUBSTANTIATED
+    // Older reports could treat inaccessible sources as a verdict. They are retryable, not negative evidence.
+    val resolved: Boolean get() = verdict != null && decisionReason != "source_inaccessible"
+    val flagged: Boolean get() = resolved && verdict != Verdict.SUBSTANTIATED
+    val primaryIssue: ClaimIssue? get() {
+        if (!flagged) return null
+        if (verdict == Verdict.CONTRADICTED) return ClaimIssue.REFUTED
+        if (decisionReason == "validated_misleading_comparison") return ClaimIssue.MISLEADING_COMPARISON
+        val order = listOf(ClaimIssue.MISLEADING_CREDENTIAL, ClaimIssue.MATERIAL_OMISSION,
+            ClaimIssue.MISLEADING_IMPLICATION, ClaimIssue.OVERSTATED, ClaimIssue.EVIDENCE_MISMATCH, ClaimIssue.OTHER)
+        return order.firstOrNull { issue -> research.observations.any { it.issue == issue } }
+            ?: if(verdict == Verdict.MISLEADING) ClaimIssue.MISLEADING_COMPARISON else ClaimIssue.NO_EVIDENCE
+    }
 }
 @Serializable enum class JobStage { QUEUED, IDENTIFYING, CLARIFICATION, RESEARCHING, COMPLETE, PAUSED_AUTH,
     PAUSED_QUOTA, PAUSED_NETWORK, FAILED, CANCELLED;
@@ -69,6 +86,13 @@ internal fun stableId(vararg values: String): String {
     val simulated: Boolean = false) {
     val flagged: Boolean get() = findings.any { it.flagged }
     val terminal: Boolean get() = stage in setOf(JobStage.COMPLETE, JobStage.CANCELLED)
+    val resolvedFindings: Map<String, Finding> get() = findings.associateBy { it.claim.id }.filterValues { it.resolved }
+    val hasUnfinishedClaims: Boolean get() {
+        val completed = resolvedFindings.keys
+        return claims.any { it.id !in completed }
+    }
+    val canRetry: Boolean get() = stage.canRetry || (stage == JobStage.COMPLETE && hasUnfinishedClaims)
+    fun retryRequest(): AnalysisJob? = takeIf { canRetry }?.copy(stage=JobStage.QUEUED,message=null)
 }
 
 @Serializable data class ComparisonFacts(val productAmount: String,val productBasis: String,val referenceAmount: String,

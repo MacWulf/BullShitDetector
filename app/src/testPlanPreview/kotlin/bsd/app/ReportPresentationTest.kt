@@ -20,9 +20,9 @@ class ReportPresentationTest {
         assertEquals(ReportCompletion.PARTIAL,en.reportCompletion(job))
         assertEquals("Partial report",en.jobStatus(job))
         assertEquals("Részleges jelentés",hu.jobStatus(job.copy(message="partial")))
-        assertTrue(en.problem(job)!!.contains("could not be verified or were not checked"))
+        assertTrue(en.problem(job)!!.contains("Some checks did not finish"))
         assertEquals(ReportCompletion.PARTIAL,en.reportCompletion(job.copy(findings=emptyList())))
-        assertEquals("1 of 1 claims reviewed",en.progress(job))
+        assertEquals("0 of 1 claims reviewed",en.progress(job))
     }
 
     @Test fun noClaimsIsNotACompletedVerificationOrProgressCount() {
@@ -48,8 +48,9 @@ class ReportPresentationTest {
 
     @Test fun onlySubstantiatedGetsTheGreenCheckInEitherLanguage() {
         for (copy in listOf(en, hu)) for (verdict in Verdict.entries + listOf(null)) {
-            val icon = if (verdict == Verdict.SUBSTANTIATED) "\u2705" else "\uD83D\uDCA9"
-            assertEquals(icon + " " + copy.verdict(verdict), copy.claimBadge(verdict))
+            val badge = copy.claimBadge(finding.copy(verdict=verdict))
+            if(verdict==null) assertEquals(copy.checkIncomplete(),badge)
+            else assertTrue(badge.startsWith(if(verdict == Verdict.SUBSTANTIATED) "✅" else "💩"))
             assertTrue(copy.claimExplanation(verdict,"legacy_unknown_code").isNotBlank())
         }
     }
@@ -67,11 +68,24 @@ class ReportPresentationTest {
         val verdicts = listOf(Verdict.MISLEADING,Verdict.CONTRADICTED,Verdict.UNVERIFIABLE,null,
             Verdict.SUBSTANTIATED,Verdict.SUBSTANTIATED)
         val results = verdicts.mapIndexed { i,v -> finding.copy(claim=claim.copy(canonical="claim$i"),verdict=v) }
-        assertEquals("4x💩 2x✅",en.verdictSummary(results))
-        assertEquals("💩 ✅",hu.verdictSummary(listOf(results[3],results[5])))
-        assertEquals("💩",en.verdictSummary(listOf(results[3])))
+        assertEquals("3x💩 2x✅",en.verdictSummary(results))
+        assertEquals("💩 ✅",hu.verdictSummary(listOf(results[2],results[5])))
+        assertNull(en.verdictSummary(listOf(results[3])))
         assertEquals("✅",en.verdictSummary(listOf(results[5])))
         assertNull(en.verdictSummary(emptyList()))
         assertEquals("✅",en.verdictSummary(listOf(results[3],results[3].copy(verdict=Verdict.SUBSTANTIATED))))
+    }
+
+    @Test fun categoriesAreLocalizedAndDocumentedAbsenceIsResolved() {
+        assertEquals(9,ClaimIssue.entries.map(hu::issueLabel).toSet().size)
+        assertEquals("Egyéb",hu.issueLabel(ClaimIssue.entries.last()))
+        val noSupport = finding.copy(verdict=Verdict.UNSUBSTANTIATED,decisionReason="documented_search_no_support")
+        val closed = job.copy(findings=listOf(noSupport),message="partial")
+        assertFalse(closed.canRetry)
+        assertEquals(ReportCompletion.READY,en.reportCompletion(closed))
+        assertEquals("💩 Nincs megfelelő bizonyíték",hu.claimBadge(noSupport))
+        val inaccessible = finding.copy(verdict=Verdict.UNVERIFIABLE,decisionReason="source_inaccessible")
+        assertEquals(ReportCompletion.PARTIAL,en.reportCompletion(job.copy(findings=listOf(inaccessible))))
+        assertNull(en.verdictSummary(listOf(inaccessible)))
     }
 }

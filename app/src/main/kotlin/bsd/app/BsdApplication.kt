@@ -68,8 +68,7 @@ class Graph(val context: Context, val diagnostics: DeviceDiagnostics = DeviceDia
         if(store.replace(j,next)) enqueue(next,true)
     }
     suspend fun resume(j:AnalysisJob):Boolean {
-        if(!j.stage.canRetry) return false
-        val next=j.copy(stage=JobStage.QUEUED,message=null)
+        val next=j.retryRequest() ?: return false
         if(!store.replace(j,next)) return false
         enqueue(next,true)
         return true

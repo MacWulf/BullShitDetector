@@ -48,8 +48,14 @@ class RoomJobStore(private val db: BsdDatabase) : JobStore {
     }
     override suspend fun replace(expected: AnalysisJob,next: AnalysisJob): Boolean {
         require(expected.id == next.id && expected.accountId == next.accountId)
-        if (expected.terminal && expected != next) return false
-        suspend fun swap() = dao.cas(expected.accountId,expected.id,next.stage.name,row(expected).payload,row(next).payload)==1
+        if (expected.terminal && expected != next && expected.retryRequest() != next) return false
+        suspend fun swap(): Boolean {
+            // Compare the decoded state, then use the exact raw payload for CAS (pre-upgrade JSON
+            // will not contain newly added optional fields).
+            val current = dao.get(expected.accountId,expected.id) ?: return false
+            if (decode(current) != expected) return false
+            return dao.cas(expected.accountId,expected.id,next.stage.name,current.payload,row(next).payload)==1
+        }
         // Retry and new admission compete in the same Room transaction boundary.
         return if (!expected.stage.occupiesAnalysisSlot && next.stage.occupiesAnalysisSlot) db.withTransaction {
             !dao.hasActive(next.accountId, JobStage.occupyingNames) && swap()

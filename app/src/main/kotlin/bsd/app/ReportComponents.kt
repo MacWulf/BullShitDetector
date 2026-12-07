@@ -88,7 +88,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         j.candidates.forEach { p -> OutlinedButton(onClick={scope.launch{graph.confirm(j,p)}}){Text(p.brand+" "+p.name+" "+p.variant)} }
         if(j.candidates.isEmpty()) Text(c.t("No verified candidate; cancel and provide more details.","Nincs igazolt jelölt; szakítsd meg és adj pontosabb adatot."))
     }
-    if(j.stage.canRetry) {
+    if(j.canRetry) {
         Button(enabled=retryAvailable && !retryBusy,modifier=Modifier.testTag("retry_analysis"),onClick={
             retryBusy=true
             retryRejected=false
@@ -140,7 +140,10 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
             Text(finding.claim.original,style=MaterialTheme.typography.titleMedium)
             finding.claim.interpretation?.let { Text(c.t("Implied meaning: ","Sugallt jelentés: ")+it) }
             Text(c.t("Explanation","Indoklás"),style=MaterialTheme.typography.titleSmall)
-            Text(c.claimExplanation(finding.verdict,finding.decisionReason))
+            Text(c.primaryExplanation(finding))
+            if(finding.resolved) finding.research.observations.filter { it.issue != finding.primaryIssue }.forEach { note ->
+                Text(c.issueLabel(note.issue) + ": " + note.explanation)
+            }
             if(finding.research.rationale.isNotBlank()) Text(finding.research.rationale)
             if(finding.research.uncertainty.isNotBlank() && finding.research.uncertainty!="research_response_inconclusive") {
                 Text(c.t("Applicability and uncertainty","Alkalmazhatóság és bizonytalanság"),style=MaterialTheme.typography.titleSmall)
@@ -166,7 +169,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
     if(claims.isEmpty()) return
     Text(c.t("Claims","Állítások"),style=MaterialTheme.typography.titleLarge)
     val researching = job.stage == JobStage.RESEARCHING
-    val rotation = if(researching && claims.any { it.id !in findings }) {
+    val rotation = if(researching && claims.any { findings[it.id]?.resolved != true }) {
         rememberInfiniteTransition(label="claim progress").animateFloat(
             initialValue=0f,targetValue=360f,
             animationSpec=infiniteRepeatable(tween(1600,easing=LinearEasing)),label="gear rotation")
@@ -176,7 +179,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         val modifier = Modifier.fillMaxWidth().testTag("claim_"+claim.id)
         val border = BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)
         val colors = CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)
-        if(finding == null) {
+        if(finding == null || (!finding.resolved && job.stage.runsWorker)) {
             OutlinedCard(modifier=modifier,colors=colors,border=border) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(rotation != null) {
@@ -205,7 +208,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     VerdictBadge(finding,c)
                     Text(claim.original,style=MaterialTheme.typography.titleMedium)
-                    Text(c.claimExplanation(finding.verdict,finding.decisionReason),style=MaterialTheme.typography.bodyMedium)
+                    Text(c.primaryExplanation(finding),style=MaterialTheme.typography.bodyMedium)
                     Text(c.t("Claim details","Állítás részletei"),color=MaterialTheme.colorScheme.primary)
                 }
             }
@@ -227,7 +230,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         Verdict.CONTRADICTED,Verdict.UNSUBSTANTIATED -> Color(0xFF993F30)
         Verdict.UNVERIFIABLE,null -> Color(0xFF475D76)
     }
-    StatusBadge(c.claimBadge(finding.verdict),tint)
+    StatusBadge(c.claimBadge(finding),tint)
 }
 
 @Composable private fun StatusBadge(label:String,tint:Color) {

@@ -44,4 +44,28 @@ class PolicyTest {
         }
         assertTrue(InputPolicy.publicHttps("https://example.org/product"))
     }
+
+    @Test fun contextualReasonsRequireBoundEvidenceAndAnExplanation() {
+        val engine=DecisionEngine()
+        val neutral=e(Direction.NEUTRAL)
+        for (issue in listOf(ClaimIssue.OVERSTATED,ClaimIssue.MISLEADING_IMPLICATION,
+            ClaimIssue.MATERIAL_OMISSION,ClaimIssue.MISLEADING_CREDENTIAL,ClaimIssue.OTHER)) {
+            val note=ClaimObservation(issue,listOf("s1"),"Specific checked issue")
+            val input=result(neutral).copy(observations=listOf(note))
+            val evaluated=engine.evaluate(c,input,2,setOf("s1"))
+            assertEquals(issue,evaluated.primaryIssue)
+            assertEquals(Verdict.MISLEADING,evaluated.verdict)
+            assertNull(engine.evaluate(c,input,2,emptySet()).verdict)
+            assertNull(engine.evaluate(c,input.copy(observations=listOf(note.copy(explanation=""))),2,setOf("s1")).verdict)
+            assertNull(engine.evaluate(c,input.copy(observations=listOf(note.copy(sourceRefs=listOf("fake")))),2,setOf("s1")).verdict)
+            assertNull(engine.evaluate(c,input.copy(closure=Closure.LIMIT),2,setOf("s1")).verdict)
+        }
+        val mismatch=e(Direction.NEUTRAL).copy(applicable=false)
+        val note=ClaimObservation(ClaimIssue.EVIDENCE_MISMATCH,listOf("s1"),"The test used a different dose.")
+        val input=result(mismatch).copy(observations=listOf(note))
+        assertEquals(ClaimIssue.EVIDENCE_MISMATCH,engine.evaluate(c,input,2,setOf("s1")).primaryIssue)
+        assertNull(engine.evaluate(c,input.copy(evidence=listOf(neutral)),2,setOf("s1")).verdict)
+        assertEquals(ClaimIssue.REFUTED,engine.evaluate(c,result(e(Direction.REFUTE)),2,setOf("s1")).primaryIssue)
+        assertEquals(ClaimIssue.MISLEADING_COMPARISON,engine.evaluate(c,result(e(Direction.MISLEAD)),2,setOf("s1")).primaryIssue)
+    }
 }

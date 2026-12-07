@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.first
 import androidx.test.platform.app.InstrumentationRegistry
 import bsd.app.data.BsdDatabase
 import bsd.app.data.RoomJobStore
+import bsd.app.data.JobRow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import bsd.core.*
 import kotlinx.coroutines.*
 import org.junit.Test
@@ -81,6 +84,30 @@ class StoppedAnalysisStoreTest {
                 graph.store.get(account, key)?.let { graph.delete(it) }
             }
         }
+        Unit
+    }
+
+    @Test fun legacyPartialJsonCanRetryWithAtomicAdmission() = runBlocking {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val db=Room.inMemoryDatabaseBuilder(ctx,BsdDatabase::class.java).build()
+        try {
+            val store=RoomJobStore(db)
+            val claim=Claim("product","Claim",null,false,Pillar.UNSUPPORTED_CLAIM,"fixture",1,"scope","claim")
+            val finding=Finding(claim,null,Research(emptyList(),emptyList(),Closure.OPEN,"",""),
+                "old",2,decisionReason="research_response_inconclusive")
+            val partial=job("legacy",JobStage.COMPLETE).copy(claims=listOf(claim),findings=listOf(finding),message="partial")
+            val oldJson=Json { encodeDefaults=true }.encodeToString(partial).replace(",\"observations\":[]","")
+            check("observations" !in oldJson)
+            db.jobs().insert(JobRow(partial.accountId,partial.id,partial.stage.name,partial.createdAt,oldJson))
+            val resumed=requireNotNull(partial.retryRequest())
+            val fresh=job("blocking")
+            check(store.createIfIdle(fresh))
+            check(!store.replace(partial,resumed))
+            check(store.replace(fresh,fresh.copy(stage=JobStage.COMPLETE)))
+            check(store.replace(partial,resumed))
+            check(store.get(partial.accountId,partial.id)==resumed)
+            check(!store.replace(partial,resumed))
+        } finally { db.close() }
         Unit
     }
 

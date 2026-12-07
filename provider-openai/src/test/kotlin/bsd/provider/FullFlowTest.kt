@@ -177,6 +177,18 @@ class FullFlowTest {
     exec(s,f)
     check(s.job.stage==JobStage.COMPLETE && s.job.claims.map {it.id}==unique.map{it.id} && f.count==4)
 }
+@Test fun researchObservationCannotInventItsCitation() = runBlocking {
+    val e=evidence(c1).copy(direction=Direction.NEUTRAL)
+    for (ref in listOf(source,"https://example.com/not-attested")) {
+        val f=Fake()
+        val note=ClaimObservation(ClaimIssue.OTHER,listOf(ref),"Specific innovative misleading presentation")
+        f.response(json.encodeToString(Research(listOf(e),listOf(e.source),Closure.SUFFICIENT,
+            "fixture reasoning","fixture uncertainty",listOf(note))))
+        val result=OpenAiResearchAdapter(f,{200}).research(c1,code,ResearchContext(code,code,"en"))
+        val finding=DecisionEngine().evaluate(c1,result.research,200,result.verifiedCitationIds)
+        check(finding.primaryIssue==(if(ref==source) ClaimIssue.OTHER else null))
+    }
+}
 @Test fun transportClassificationDoesNotReuseExceptionText() {
     val socket=classifySdkException(IllegalStateException(java.net.SocketTimeoutException("private text")))
     check(socket.kind==FailureKind.NETWORK && socket.message=="provider_timeout")
@@ -248,7 +260,13 @@ class FullFlowTest {
         check(s.job.stage==JobStage.COMPLETE && s.job.message=="partial" && s.job.findings.size==2)
         check(s.job.findings[0].verdict==null && s.job.findings[0].decisionReason=="research_response_inconclusive")
         check(s.job.findings[1].verdict==Verdict.SUBSTANTIATED && f.count==4)
-        println("PASS malformed evidence for one claim preserves completion and verified verdict for other claims")
+        val previous=s.job.findings[1]
+        s.job=requireNotNull(s.job.retryRequest())
+        f.response(researchBody(sorted[0]))
+        exec(s,f)
+        check(!s.job.canRetry && s.job.message==null && s.job.findings.size==2 &&
+            s.job.findings[1]==previous && f.count==5)
+        println("PASS targeted retry replaces only the technical failure on a partial report")
     }
     run {
         val s=state();val f=Fake();f.response(idBody());f.response(claimsBody(emptyList()))
