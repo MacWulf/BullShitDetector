@@ -1,6 +1,6 @@
 # BSD-46 UI implementation notes
 
-Approved basis: [BullShitDetector UI/UX v1](https://github.com/MacWulf/BullShitDetector/blob/a436bb83e8fdb9cb88a4a152217ecb2cbb62eb2f/docs/design/BullShitDetector-UI-UX-v1.html). [BSD-46](https://wolfprojects.atlassian.net/browse/BSD-46) and subsequent owner scope decisions control where the HTML and the app differ.
+Approved basis: [BullShitDetector UI/UX v1](../design/BullShitDetector-UI-UX-v1.html). [BSD-46](https://wolfprojects.atlassian.net/browse/BSD-46) and subsequent owner scope decisions control where the HTML and the app differ.
 
 | Design flow | Native Phase 1 adaptation |
 | --- | --- |
