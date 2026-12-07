@@ -13,3 +13,6 @@ Traceability: models BSD-8/9/13, policy BSD-7/14–21/47, Analyze BSD-10–12/22
 - Local knowledge approval is explicit and versioned, never automatic. No user-facing approval workflow yet.
 - Phase 2 candidate checks run the same decision engine. Merchant verification remains an injected port, intentionally not treated as verified just because the model returned a URL. Phase 2 UI and activation remain locked.
 - Native OAuth candidate wired, disabled by default; see native-auth.md. Remote revoke missing. Build/test/real account validation NOT RUN.
+
+## One-product claim research (BSD-53)
+Identification and claim extraction are ordered. The core filters deterministic duplicates from the newly extracted list before scheduling independently researched claims. A bounded coroutine queue shares one state writer: completed claims are stored immediately and rendered in stable ID order. A per-claim deadline preserves all available work; the durable retry runs only claims lacking a result. App restart does not reset an exhausted network retry budget. Quota or access failures stop new dispatch without expanding access or increasing timeouts. This does not allow simultaneous product jobs or change the release gate. Private preview caps and the test protocol are recorded in [BSD-53](../reuse/BSD-53.md).

@@ -5,6 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+val previewClaimConcurrency = providers.gradleProperty("bsdPreviewClaimConcurrency").orNull ?: "1"
+require(previewClaimConcurrency in setOf("1", "2", "4", "8"))
 val liveEnabled=providers.gradleProperty("bsdOpenAiLiveEnabled").orNull=="true"
 val oidcClient=providers.gradleProperty("bsdOpenAiClientId").orNull.orEmpty()
 val redirectHost=providers.gradleProperty("bsdOpenAiRedirectHost").orNull ?: "invalid.example"
@@ -13,6 +15,7 @@ require(oidcClient.matches(Regex("[A-Za-z0-9._-]*")))
 require(redirectHost.matches(Regex("[a-z0-9.-]+")) && redirectPath.matches(Regex("/[A-Za-z0-9/_-]+")))
 if(liveEnabled) require(oidcClient.isNotBlank() && redirectHost!="invalid.example")
 android {
+    if (providers.gradleProperty("bsdPlanInstrumentation").orNull == "true") testBuildType = "planPreview"
     namespace = "bsd.app"
     compileSdk = 35
     defaultConfig {
@@ -22,6 +25,7 @@ android {
         versionCode = 1
         versionName = "0.1.0-dev"
         buildConfigField("boolean", "PLAN_PREVIEW", "false")
+        buildConfigField("int", "CLAIM_CONCURRENCY", "1")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -30,6 +34,7 @@ android {
             applicationIdSuffix = ".planflow"
             versionNameSuffix = "-plan-flow"
             buildConfigField("boolean", "PLAN_PREVIEW", "true")
+            buildConfigField("int", "CLAIM_CONCURRENCY", previewClaimConcurrency)
             manifestPlaceholders["appAuthRedirectScheme"] = "bsd-planpreview-disabled"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"

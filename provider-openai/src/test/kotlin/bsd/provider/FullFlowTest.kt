@@ -3,6 +3,12 @@ package bsd.audit
 import bsd.core.*
 import bsd.provider.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -69,13 +75,101 @@ class FullFlowTest {
     f.response(researchBody(claims[0]))
     val failure=classifySdkException(IllegalStateException(java.io.InterruptedIOException("timeout")))
     f.failure(failure.kind,failure.message!!)
+    claims.drop(2).forEach { f.response(researchBody(it)) }
     exec(s,f)
     check(s.job.stage==JobStage.PAUSED_NETWORK && s.job.message=="provider_timeout")
-    val saved=s.job.findings.single()
-    claims.drop(1).forEach { f.response(researchBody(it)) }
+    check(s.job.findings.size==7)
+    val saved=s.job.findings.first()
+    f.response(researchBody(claims[1]))
     exec(s,f)
     check(s.job.stage==JobStage.COMPLETE && s.job.findings.size==8 && s.job.findings.first()==saved)
     check(f.count==11) // identification, extraction, 8 successful requests, 1 timeout
+}
+@Test fun parallelMatrixKeepsOneWriterAndStableOrder() = runBlocking {
+    val claims=(1..8).map { makeClaim("Fixture claim "+it) }.sortedBy { it.id }
+    val expected=claims.map { it.id }
+    for (limit in listOf(1,2,4,8)) {
+        val s=state(); var count=0; var peak=0; var total=0
+        val observed=mutableListOf<String>()
+        val research=object: ResearchPort {
+            override suspend fun identify(input: ProductInput, model: String, context: ResearchContext)=Identification(listOf(product),true)
+            override suspend fun claims(product: Product,input: ProductInput,model: String,context: ResearchContext)=claims.reversed()
+            override suspend fun research(claim: Claim,model: String,context: ResearchContext): ResearchResult {
+                total++; count++; peak=maxOf(peak,count)
+                try {
+                    delay(if(claim.id==expected.first()) 160 else 30)
+                    observed.add(claim.id)
+                    return ResearchResult(Research(listOf(evidence(claim)),emptyList(),Closure.SUFFICIENT,"fixture","fixture"),verified.map{it.url}.toSet())
+                } finally { count-- }
+            }
+        }
+        val started=System.nanoTime()
+        Analyze(s,active,research,EmptyKnowledge,DecisionEngine(),{200},limit).execute(code,code)
+        check(s.job.stage==JobStage.COMPLETE && s.job.findings.map { it.claim.id } == expected)
+        check(total==8 && peak==limit) { "limit=$limit peak=$peak total=$total" }
+        if(limit>1) check(observed.first()!=expected.first())
+        println("BSD-53 matrix: limit=$limit observed=$peak elapsedMs="+(System.nanoTime()-started)/1_000_000)
+    }
+}
+@Test fun parallelTimeoutAndQuotaPreserveProgressAndResumeOnlyMissingClaims() = runBlocking {
+    val rows=(1..8).map { makeClaim("Fixture failure "+it) }.sortedBy { it.id }
+    for(kind in listOf(FailureKind.NETWORK,FailureKind.QUOTA)) {
+        val s=state(); val calls=mutableListOf<String>(); var failed=false
+        val port = object: ResearchPort {
+            override suspend fun identify(input:ProductInput,model:String,context:ResearchContext)=Identification(listOf(product),true)
+            override suspend fun claims(product:Product,input:ProductInput,model:String,context:ResearchContext)=rows
+            override suspend fun research(claim:Claim,model:String,context:ResearchContext):ResearchResult {
+                calls.add(claim.id)
+                if(!failed && claim==rows.first()) {
+                    delay(30)
+                    failed=true
+                    throw ProviderFailure(kind,if(kind==FailureKind.NETWORK) "provider_timeout" else "fixture_quota")
+                }
+                delay(65)
+                return ResearchResult(Research(listOf(evidence(claim)),emptyList(),Closure.SUFFICIENT,"fixture","fixture"),verified.map{it.url}.toSet())
+            }
+        }
+        val analyze=Analyze(s,active,port,EmptyKnowledge,DecisionEngine(),{200},4)
+        analyze.execute(code,code)
+        val count=if(kind==FailureKind.NETWORK) 8 else 4
+        check(s.job.stage==(if(kind==FailureKind.NETWORK) JobStage.PAUSED_NETWORK else JobStage.PAUSED_QUOTA))
+        check(calls.size==count && s.job.findings.size==count-1)
+        val saved=s.job.findings
+        analyze.execute(code,code)
+        check(s.job.stage==JobStage.COMPLETE && s.job.findings.size==8 && s.job.findings.containsAll(saved))
+        check(calls.groupingBy { it }.eachCount().values.sorted()==List(7){1}+2)
+    }
+}
+@Test fun cancellationDoesNotPersistLateResults() = runBlocking {
+    val s=state(); val started=CompletableDeferred<Unit>(); val waiting=CompletableDeferred<Unit>()
+    var workers=0
+    val port = object: ResearchPort {
+        override suspend fun identify(input:ProductInput,model:String,context:ResearchContext)=Identification(listOf(product),true)
+        override suspend fun claims(product:Product,input:ProductInput,model:String,context:ResearchContext)=listOf(c1,c2)
+        override suspend fun research(claim:Claim,model:String,context:ResearchContext):ResearchResult {
+            if (++workers==2) started.complete(Unit)
+            waiting.await()
+            error("Cancelled workers must not reach this point")
+        }
+    }
+    val w=launch { Analyze(s,active,port,EmptyKnowledge,DecisionEngine(),{200},2).execute(code,code) }
+    withTimeout(3_000) { started.await() }
+    s.job=s.job.copy(stage=JobStage.CANCELLED)
+    w.cancelAndJoin()
+    check(s.job.stage==JobStage.CANCELLED && s.job.findings.isEmpty())
+}
+@Test fun duplicateDisplayClaimUsesOneSearchButDifferentConditionsRemainSeparate() = runBlocking {
+    val s=state(); val f=Fake()
+    val main=c1
+    val duplicate=main.copy(original="  FIXTURE  CLAIM A ",canonical="Another canonical string")
+    val distinct=main.copy(conditions="another verified dose")
+    val title=main.copy(original="Example Fixture - standard",canonical="not a claim")
+    val unique=listOf(minOf(main,duplicate,compareBy { it.id }),distinct).sortedBy { it.id }
+    f.response(idBody())
+    f.response(claimsBody(listOf(duplicate,title,main,distinct)))
+    unique.forEach { f.response(researchBody(it)) }
+    exec(s,f)
+    check(s.job.stage==JobStage.COMPLETE && s.job.claims.map {it.id}==unique.map{it.id} && f.count==4)
 }
 @Test fun transportClassificationDoesNotReuseExceptionText() {
     val socket=classifySdkException(IllegalStateException(java.net.SocketTimeoutException("private text")))

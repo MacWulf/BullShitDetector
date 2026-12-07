@@ -23,7 +23,8 @@ class BsdApplication : Application() {
             try {
                 val account=graph.sessions.current()?.accountId ?: return@launch
                 graph.store.observe(account).first().filter {
-                    it.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING,JobStage.PAUSED_NETWORK)
+                    // WorkManager owns its persisted backoff. Reopening must not reset an exhausted retry budget.
+                    it.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)
                 }.forEach { graph.enqueue(it) }
             } catch (e: CancellationException) { throw e }
               catch (_: Exception) { Diagnostics.record(DiagnosticEvent.STARTUP_FAILED) }
@@ -37,13 +38,13 @@ class Graph(val context: Context, val diagnostics: DeviceDiagnostics = DeviceDia
     val photos=PhotoStore(context)
     private val providers=BuildProviders(context,photos)
     val sessions: SessionPort=providers.sessions
-    private val research: ResearchPort=providers.research
+    internal val research: ResearchPort=providers.research
     val canSignIn get()=providers.canSignIn
     suspend fun beginSignIn(awaitUi: suspend () -> Unit)=providers.beginSignIn(awaitUi)
     suspend fun completeSignIn(intent:android.content.Intent?)=providers.completeSignIn(intent)
     private val work=WorkManager.getInstance(context)
     val settings=context.getSharedPreferences("bsd-settings",Context.MODE_PRIVATE)
-    fun analyzer(account:String)=Analyze(store,sessions,research,LocalKnowledge(db.knowledge(),account),DecisionEngine(),System::currentTimeMillis)
+    fun analyzer(account:String)=Analyze(store,sessions,research,LocalKnowledge(db.knowledge(),account),DecisionEngine(),System::currentTimeMillis,BuildConfig.CLAIM_CONCURRENCY)
     private fun workName(j:AnalysisJob)="analysis-"+j.accountId+"-"+j.id
     fun enqueue(j:AnalysisJob,afterCurrent:Boolean=false) {
         val request=OneTimeWorkRequestBuilder<AnalysisWorker>()
