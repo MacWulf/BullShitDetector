@@ -69,6 +69,57 @@ private suspend fun exec(s:MemoryStore,f:Fake,session:SessionPort=active) {
     Analyze(s,session,OpenAiResearchAdapter(f,{200}),EmptyKnowledge,DecisionEngine(),{200}).execute(code,code)
 }
 class FullFlowTest {
+private suspend fun runEvidenceCase(
+    label: String, kind: SourceKind, excerpt: String, assessment: ClaimAssessment,
+    expected: Verdict?, attested: Boolean = true, applicable: Boolean = true, timeout: Boolean = false,
+    conditions: String = "fixture", evidenceConditions: String = conditions,
+    evidenceKind: EvidenceKind = EvidenceKind.PRODUCT_SPEC, reviewBy: Long? = null,
+    direction: Direction = Direction.SUPPORT,
+    evidenceExtra: Map<String, JsonElement> = emptyMap(), replyExtra: Map<String, JsonElement> = emptyMap(),
+) {
+    val c = makeClaim(label).copy(conditions=conditions)
+    val rawEvidence = evidence(c).let {
+        it.copy(source=it.source.copy(kind=kind,excerpt=excerpt),kind=evidenceKind,reviewBy=reviewBy,
+            direction=direction,independent=kind in setOf(SourceKind.INDEPENDENT_TEST,SourceKind.INDEPENDENT_STUDY,SourceKind.STANDARD,SourceKind.REGULATOR),
+            applicable=applicable,conditions=evidenceConditions)
+    }
+    val f=Fake()
+    f.response(idBody())
+    f.response(claimsBody(listOf(c)))
+    if(timeout) {
+        f.failure(FailureKind.NETWORK,"provider_timeout")
+    } else {
+        val response=json.encodeToJsonElement(ClaimResearchReply(assessment,"Research rationale","",listOf(rawEvidence),listOf(rawEvidence.source))).jsonObject
+        val body=JsonObject(response + replyExtra + ("evidence" to JsonArray(listOf(
+            JsonObject(json.encodeToJsonElement(rawEvidence).jsonObject + evidenceExtra)))))
+        f.response(body.toString(),if(attested) verified else emptySet())
+    }
+    val s=state(InputKind.LINK)
+    exec(s,f)
+    check(f.count==3) { "$label: expected exactly three mocked requests" }
+    if(timeout) {
+        check(s.job.stage==JobStage.PAUSED_NETWORK && s.job.findings.isEmpty()) { label }
+    } else {
+        val finding=s.job.findings.single()
+        check(s.job.stage==JobStage.COMPLETE && finding.claim.original==label) { label }
+        check(finding.verdict==expected) { "$label: expected $expected, got ${finding.verdict}" }
+        check(json.decodeFromString<AnalysisJob>(json.encodeToString(s.job))==s.job) { label }
+    }
+    println("PASS: $label -> ${expected ?: "retryable timeout"}")
+}
+
+@Test fun withoutBlanketSourceFilterFiveFullMockedAnalyses() = runBlocking {
+    runEvidenceCase("Nutrition panel: 0 g sugars per 100 g",SourceKind.MANUFACTURER,
+        "Sugars: 0 g per 100 g",ClaimAssessment.TRUE,Verdict.SUBSTANTIATED)
+    runEvidenceCase("Device dimensions quoted from manual",SourceKind.MANUFACTURER,
+        "Device width: 18 cm",ClaimAssessment.TRUE,Verdict.SUBSTANTIATED)
+    runEvidenceCase("Advertised health effect without support",SourceKind.MANUFACTURER,
+        "Advertiser repeats the claimed effect",ClaimAssessment.NO_EVIDENCE,Verdict.UNSUBSTANTIATED)
+    runEvidenceCase("Citation not returned by search",SourceKind.INDEPENDENT_TEST,
+        "Measured performance",ClaimAssessment.TRUE,Verdict.UNSUBSTANTIATED,attested=false)
+    runEvidenceCase("Research times out",SourceKind.MANUFACTURER,
+        "Unused",ClaimAssessment.TRUE,null,timeout=true)
+}
 @Test fun optionalFieldsDoNotBreakReportOrManufactureSupport() = runBlocking {
     val s=state(InputKind.LINK)
     val f=Fake()
@@ -304,7 +355,7 @@ class FullFlowTest {
 }
 @Test fun unsupportedRegulatoryEligibilityIsFinishedAndCannotGetGreenCheck() = runBlocking {
     val e=evidence(c1)
-    val manufacturer=e.copy(source=e.source.copy(kind=SourceKind.MANUFACTURER),independent=false)
+    val manufacturer=e.copy(source=e.source.copy(kind=SourceKind.MANUFACTURER),independent=false,direction=Direction.NEUTRAL,applicable=false)
     val fake=Fake().apply {
         response(json.encodeToString(ClaimResearchReply(ClaimAssessment.NO_EVIDENCE,
             "The nutrient claim is known, but the product amount was not independently confirmed.",

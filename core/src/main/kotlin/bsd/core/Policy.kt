@@ -27,8 +27,6 @@ object EvidencePolicy {
         if (e.direction == Direction.MISLEAD && (e.comparison?.let(Quantities::misleadingConcentration) != true)) return false
         if (e.revoked || e.version <= 0 || e.claimId != c.id || e.productId != c.productId ||
             e.conditions != c.conditions || !e.relevant || !e.applicable || !e.qualityAdequate ||
-            !e.independent || e.source.kind !in setOf(SourceKind.REGULATOR, SourceKind.STANDARD,
-                SourceKind.INDEPENDENT_STUDY, SourceKind.INDEPENDENT_TEST) ||
             !sourceValid(e.source) || e.source.retrievedAt > now ||
             e.source.citationId !in citations) return false
         return when(e.kind) {
@@ -39,7 +37,7 @@ object EvidencePolicy {
         }
     }
 }
-class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-5") {
+class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-6") {
     // Research semantics provided by authorized adapter, not raw model JSON. Draft policy, no release approval.
     fun evaluate(claim: Claim, research: Research, now: Long, verifiedCitationIds: Set<String>): Finding {
         require(claim.valid())
