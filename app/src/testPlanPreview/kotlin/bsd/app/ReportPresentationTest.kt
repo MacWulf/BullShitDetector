@@ -64,6 +64,21 @@ class ReportPresentationTest {
         assertTrue(job.findings.none { it.flagged }) // Claim badge does not change overall report flag.
     }
 
+    @Test fun closedEvidenceGapGetsBadgeAndStopsBeingRetryable() {
+        val complete = finding.copy(verdict=Verdict.UNSUBSTANTIATED,
+            decisionReason="completed_search_insufficient_support")
+        val closed = job.copy(findings=listOf(complete))
+        assertEquals("💩 No adequate evidence",en.claimBadge(complete))
+        assertEquals("The completed check found no adequate verified support for this claim.",
+            en.primaryExplanation(complete))
+        assertEquals("💩",en.verdictSummary(closed.findings))
+        assertEquals(ReportCompletion.READY,en.reportCompletion(closed))
+        assertFalse(closed.canRetry)
+        assertTrue(job.canRetry)
+        val conflict = complete.copy(verdict=Verdict.UNVERIFIABLE,conflict=true,decisionReason="conflicting_evidence")
+        assertEquals("💩 Conflicting evidence",en.claimBadge(conflict))
+    }
+
     @Test fun verdictSummaryCountsExactlyTheVisibleVerdictIcons() {
         val verdicts = listOf(Verdict.MISLEADING,Verdict.CONTRADICTED,Verdict.UNVERIFIABLE,null,
             Verdict.SUBSTANTIATED,Verdict.SUBSTANTIATED)

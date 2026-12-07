@@ -186,7 +186,11 @@ class FullFlowTest {
             "fixture reasoning","fixture uncertainty",listOf(note))))
         val result=OpenAiResearchAdapter(f,{200}).research(c1,code,ResearchContext(code,code,"en"))
         val finding=DecisionEngine().evaluate(c1,result.research,200,result.verifiedCitationIds)
-        check(finding.primaryIssue==(if(ref==source) ClaimIssue.OTHER else null))
+        check(finding.primaryIssue==(if(ref==source) ClaimIssue.OTHER else ClaimIssue.NO_EVIDENCE))
+        if(ref!=source) {
+            check(finding.verdict==Verdict.UNSUBSTANTIATED)
+            check(finding.research.observations.isEmpty())
+        }
     }
 }
 @Test fun transportClassificationDoesNotReuseExceptionText() {

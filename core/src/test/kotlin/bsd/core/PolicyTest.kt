@@ -24,19 +24,41 @@ class PolicyTest {
         assertEquals(Verdict.MISLEADING,f.verdict);assertTrue(f.flagged)
     }
     @Test fun hallucinatedOrExpiredSourceCannotRefute() {
-        assertNull(DecisionEngine().evaluate(c,result(e(Direction.REFUTE)),2,emptySet()).verdict)
+        assertEquals(Verdict.UNSUBSTANTIATED,DecisionEngine().evaluate(c,result(e(Direction.REFUTE)),2,emptySet()).verdict)
         val expired=e(Direction.REFUTE).copy(kind=EvidenceKind.SCIENCE,reviewBy=1)
-        assertNull(DecisionEngine().evaluate(c,result(expired),2,setOf("s1")).verdict)
+        assertEquals(Verdict.UNSUBSTANTIATED,DecisionEngine().evaluate(c,result(expired),2,setOf("s1")).verdict)
     }
     @Test fun conflictIsNotRefutation() {
         val f=DecisionEngine().evaluate(c,result(e(Direction.SUPPORT),e(Direction.REFUTE)),2,setOf("s1"))
         assertTrue(f.conflict);assertEquals(Verdict.UNVERIFIABLE,f.verdict)
     }
-    @Test fun closureRequiresEvidenceAndDocumentedSearch() {
+    @Test fun completedChecksAlwaysResolveEvenWhenEvidenceIsRejected() {
         val engine=DecisionEngine()
-        assertNull(engine.evaluate(c,result(closure=Closure.LIMIT),2,setOf("s1")).verdict)
-        assertEquals(Verdict.UNSUBSTANTIATED,engine.evaluate(c,result(closure=Closure.DOCUMENTED_ABSENCE),2,setOf("s1")).verdict)
-        assertNull(engine.evaluate(c,result(closure=Closure.DOCUMENTED_ABSENCE),2,emptySet()).verdict)
+        for (closure in listOf(Closure.SUFFICIENT, Closure.DOCUMENTED_ABSENCE, Closure.CONFLICT)) {
+            val unsupported=engine.evaluate(c,result(e(Direction.SUPPORT),closure=closure),2,emptySet())
+            assertEquals(Verdict.UNSUBSTANTIATED,unsupported.verdict)
+            assertEquals("completed_search_insufficient_support",unsupported.decisionReason)
+            assertEquals(ClaimIssue.NO_EVIDENCE,unsupported.primaryIssue)
+            assertTrue(unsupported.resolved)
+        }
+        val absence=engine.evaluate(c,result(closure=Closure.DOCUMENTED_ABSENCE),2,setOf("s1"))
+        assertEquals("documented_search_no_support",absence.decisionReason)
+        assertEquals(Verdict.SUBSTANTIATED,engine.evaluate(c,result(e(Direction.SUPPORT)),2,setOf("s1")).verdict)
+        val manufacturer=e(Direction.SUPPORT).copy(source=s.copy(kind=SourceKind.MANUFACTURER),independent=false)
+        val label=engine.evaluate(c,result(manufacturer),2,setOf("s1"))
+        assertEquals(Verdict.UNSUBSTANTIATED,label.verdict)
+        assertTrue(label.research.evidence.isEmpty())
+    }
+
+    @Test fun genuinelyIncompleteChecksRemainUnresolvedEvenWithConflictingEvidence() {
+        val engine=DecisionEngine()
+        for (closure in listOf(Closure.OPEN,Closure.LIMIT,Closure.INACCESSIBLE)) {
+            val f=engine.evaluate(c,result(e(Direction.SUPPORT),e(Direction.REFUTE),closure=closure),2,setOf("s1"))
+            assertNull(f.verdict)
+            assertFalse(f.resolved)
+        }
+        val invalid=result(e(Direction.SUPPORT)).copy(rationale="")
+        assertNull(engine.evaluate(c,invalid,2,setOf("s1")).verdict)
     }
     @Test fun unsafeUrls() {
         listOf("http://example.org","https://127.0.0.1","https://a.local","https://example.org@bad.org","https://[::1]").forEach {
@@ -55,16 +77,16 @@ class PolicyTest {
             val evaluated=engine.evaluate(c,input,2,setOf("s1"))
             assertEquals(issue,evaluated.primaryIssue)
             assertEquals(Verdict.MISLEADING,evaluated.verdict)
-            assertNull(engine.evaluate(c,input,2,emptySet()).verdict)
-            assertNull(engine.evaluate(c,input.copy(observations=listOf(note.copy(explanation=""))),2,setOf("s1")).verdict)
-            assertNull(engine.evaluate(c,input.copy(observations=listOf(note.copy(sourceRefs=listOf("fake")))),2,setOf("s1")).verdict)
+            assertEquals(ClaimIssue.NO_EVIDENCE,engine.evaluate(c,input,2,emptySet()).primaryIssue)
+            assertEquals(ClaimIssue.NO_EVIDENCE,engine.evaluate(c,input.copy(observations=listOf(note.copy(explanation=""))),2,setOf("s1")).primaryIssue)
+            assertEquals(ClaimIssue.NO_EVIDENCE,engine.evaluate(c,input.copy(observations=listOf(note.copy(sourceRefs=listOf("fake")))),2,setOf("s1")).primaryIssue)
             assertNull(engine.evaluate(c,input.copy(closure=Closure.LIMIT),2,setOf("s1")).verdict)
         }
         val mismatch=e(Direction.NEUTRAL).copy(applicable=false)
         val note=ClaimObservation(ClaimIssue.EVIDENCE_MISMATCH,listOf("s1"),"The test used a different dose.")
         val input=result(mismatch).copy(observations=listOf(note))
         assertEquals(ClaimIssue.EVIDENCE_MISMATCH,engine.evaluate(c,input,2,setOf("s1")).primaryIssue)
-        assertNull(engine.evaluate(c,input.copy(evidence=listOf(neutral)),2,setOf("s1")).verdict)
+        assertEquals(ClaimIssue.NO_EVIDENCE,engine.evaluate(c,input.copy(evidence=listOf(neutral)),2,setOf("s1")).primaryIssue)
         assertEquals(ClaimIssue.REFUTED,engine.evaluate(c,result(e(Direction.REFUTE)),2,setOf("s1")).primaryIssue)
         assertEquals(ClaimIssue.MISLEADING_COMPARISON,engine.evaluate(c,result(e(Direction.MISLEAD)),2,setOf("s1")).primaryIssue)
     }

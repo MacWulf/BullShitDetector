@@ -58,7 +58,9 @@ class ClaimProgressCardsTest {
         gear(first).assertDoesNotExist()
         compose.onNodeWithText("Check not completed",useUnmergedTree=true).assertIsDisplayed()
         compose.onNodeWithText("💩",substring=true,useUnmergedTree=true).assertDoesNotExist()
-        val resolved = unverified.copy(verdict=Verdict.UNSUBSTANTIATED,decisionReason="documented_search_no_support")
+        val resolved = DecisionEngine().evaluate(first,
+            Research(emptyList(),emptyList(),Closure.SUFFICIENT,"Search completed","No applicable sources"),
+            2,emptySet())
         compose.runOnIdle { state.value=active.copy(stage=JobStage.COMPLETE,findings=listOf(verified,resolved)) }
         compose.onNodeWithText("💩 No adequate evidence",useUnmergedTree=true).assertIsDisplayed()
         check(top(first)<top(last))

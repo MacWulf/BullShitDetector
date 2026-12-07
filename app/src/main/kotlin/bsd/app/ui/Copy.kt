@@ -26,6 +26,8 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
     fun claimBadge(finding: Finding): String = when {
         !finding.resolved -> checkIncomplete()
         isSupported(finding.verdict) -> positiveIcon + " " + t("Substantiated","Alátámasztott")
+        finding.verdict == Verdict.UNVERIFIABLE && finding.conflict ->
+            otherIcon + " " + t("Conflicting evidence","Ellentmondó bizonyítékok")
         else -> otherIcon + " " + issueLabel(requireNotNull(finding.primaryIssue))
     }
 
@@ -126,6 +128,8 @@ class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
         "validated_misleading_comparison" -> t("The comparison is misleading on an equivalent basis.",
             "Azonos alapra vetítve az összehasonlítás félrevezető.")
         "validated_support" -> t("Verified evidence supports the claim.", "Igazolt bizonyíték támasztja alá az állítást.")
+        "completed_search_insufficient_support" -> t("The completed check found no adequate verified support for this claim.",
+            "A lezárt ellenőrzés nem talált megfelelő, igazolt alátámasztást erre az állításra.")
         "documented_search_no_support" -> t("The documented search found no supporting evidence.",
             "A dokumentált keresés nem talált alátámasztó bizonyítékot.")
         else -> null  // Unrecognized codes are never displayed as copy.
