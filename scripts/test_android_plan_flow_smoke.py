@@ -3,6 +3,8 @@ import pathlib
 import tempfile
 import unittest
 from unittest.mock import patch
+
+import android_demo_smoke as demo
 from xml.etree import ElementTree as ET
 
 import android_plan_flow_smoke as smoke
@@ -45,16 +47,44 @@ class PickerTest(unittest.TestCase):
         self.assertFalse(smoke.downloads_root(ET.fromstring(DOWNLOADS)))
 
     def test_export_uses_new_suffixed_file_and_does_not_close_picker(self):
-        export_button, save, downloads = ET.Element("node"), ET.fromstring(SAVE), ET.fromstring(DOWNLOADS)
+        export_button = ET.Element("node", text="Export diagnostics")
+        receipt = ET.Element("node", text="Diagnostic report saved.")
+        save, downloads = ET.fromstring(SAVE), ET.fromstring(DOWNLOADS)
         first = "/sdcard/Download/bsd-diagnostics.txt"
         second = "/sdcard/Download/bsd-diagnostics (1).txt"
-        output = "detailed=true\n1|APP_STARTED|0|0|0"
+        output = "BSD diagnostics v5\ndetailed=true\nepoch_ms|event|a|b|c|run|claim\n1|APP_STARTED|0|0|0|0|0"
+
+        def find_visible(label, predicate, **kwargs):
+            node = {"Export diagnostics": export_button, "Diagnostic report saved.": receipt}[label]
+            self.assertTrue(predicate(node))
+            return node
         with tempfile.TemporaryDirectory() as home:
-            with patch.object(smoke, "node", return_value=export_button), patch.object(smoke, "click") as clicks, patch.object(smoke, "wait_nodes", return_value=[save, downloads]), patch.object(smoke, "adb", side_effect=[first, first + "\n" + second, output]) as adb:
+            with (
+                patch.object(smoke, "scroll_find", side_effect=find_visible) as visible,
+                patch.object(smoke, "click") as clicks,
+                patch.object(smoke, "wait_nodes", return_value=[save, downloads]),
+                patch.object(smoke.time, "sleep"),
+                patch.object(smoke, "adb", side_effect=[first, first, first + "\n" + second, output]) as adb,
+            ):
                 self.assertEqual(smoke.export(pathlib.Path(home), "export"), output)
                 self.assertEqual((pathlib.Path(home) / "export.txt").read_text().strip(), output)
                 self.assertEqual([x.args[0] for x in clicks.call_args_list], [export_button, save])
                 adb.assert_called_with("exec-out", "cat '" + second + "'")
+                self.assertEqual([x.args[0] for x in visible.call_args_list], ["Export diagnostics", "Diagnostic report saved."])
+
+    def test_report_claim_below_the_fold_and_missing_node(self):
+        view = ET.Element("node", scrollable="true", bounds="[0,198][1080,1686]")
+        claim = ET.Element("node", text="50% more protein", bounds="[80,800][600,850]")
+        with patch.object(demo, "snapshot", side_effect=[[view], [view, claim]]), patch.object(demo, "adb") as adb:
+            demo.tap("50% more protein", scroll="down")
+            first, second = [x.args for x in adb.call_args_list]
+            self.assertEqual(first[:3], ("shell", "input", "swipe"))
+            self.assertGreater(int(first[4]), int(first[6]))
+            self.assertEqual(second, ("shell", "input", "tap", "340", "825"))
+        with patch.object(demo, "snapshot", return_value=[view]), patch.object(demo, "adb") as adb:
+            with self.assertRaisesRegex(AssertionError, "after 2 swipes"):
+                demo.scroll_find("missing", lambda n: False, max_swipes=2)
+            self.assertEqual(adb.call_count, 2)
 
 
 if __name__ == "__main__":
