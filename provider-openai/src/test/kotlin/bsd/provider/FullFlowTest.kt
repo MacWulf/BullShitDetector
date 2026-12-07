@@ -129,7 +129,7 @@ private suspend fun runEvidenceCase(
     }
     try {
         runEvidenceCase("sensitive-title-17062",SourceKind.MANUFACTURER,"private-excerpt-8293",
-            ClaimAssessment.TRUE,Verdict.UNSUBSTANTIATED,evidenceConditions="a different scope",
+            ClaimAssessment.TRUE,Verdict.UNSUBSTANTIATED,evidenceConditions="",
             evidenceExtra=mapOf("qualityAdequate" to JsonPrimitive("bad-private-value")))
         val report=journal.snapshot()
         val checks=(1 shl EvidenceCheck.CONDITIONS.bit) or (1 shl EvidenceCheck.QUALITY.bit)
@@ -139,6 +139,35 @@ private suspend fun runEvidenceCase(
         check(report.contains("|DECISION_PATH|11|3|0|"))
         check(listOf("sensitive-title","private-excerpt","bad-private-value","example.com").none(report::contains))
     } finally { Diagnostics.install { _,_,_,_ -> } }
+}
+@Test fun semanticScopeDoesNotRequireIdenticalProseOrAllowUnsupportedScope() = runBlocking {
+    runEvidenceCase("Sugar-free",SourceKind.MANUFACTURER,"0 g per 100 ml",ClaimAssessment.TRUE,
+        Verdict.SUBSTANTIATED,conditions="",evidenceConditions="manufacturer table, 100 ml")
+    runEvidenceCase("3 mg per dose",SourceKind.MANUFACTURER,"three milligrams per serving",ClaimAssessment.TRUE,
+        Verdict.SUBSTANTIATED,conditions="per dose",evidenceConditions="one serving declared on the label")
+    for ((label, scope) in listOf("Different variant" to "Cherry flavour",
+        "Different dose" to "6 mg serving", "Different population" to "children")) {
+        runEvidenceCase(label,SourceKind.MANUFACTURER,"scope is not covered",ClaimAssessment.TRUE,
+            Verdict.UNSUBSTANTIATED,applicable=false,conditions="specific target",evidenceConditions=scope)
+    }
+    runEvidenceCase("Unverified conditions",SourceKind.MANUFACTURER,"incomplete evidence",ClaimAssessment.TRUE,
+        Verdict.UNSUBSTANTIATED,conditions="only at maximum setting",evidenceConditions="")
+    runEvidenceCase("Missing applicability",SourceKind.MANUFACTURER,"otherwise verified",ClaimAssessment.TRUE,
+        Verdict.UNSUBSTANTIATED,conditions="",evidenceExtra=mapOf("applicable" to JsonNull))
+}
+@Test fun contextualImplicationDoesNotNeedAFakeNumericComparison() = runBlocking {
+    val c=c1.copy(implicit=true,interpretation="An advertised benefit goes beyond the source",conditions="")
+    val row=evidence(c).copy(direction=Direction.NEUTRAL,conditions="applies to actual marketing context")
+    val f=Fake()
+    f.response(idBody())
+    f.response(claimsBody(listOf(c)))
+    f.response(json.encodeToString(ClaimResearchReply(ClaimAssessment.MISLEADING_IMPLICATION,
+        "An in-scope source explains the implication","",listOf(row),listOf(row.source),listOf(source))))
+    val s=state(InputKind.LINK)
+    exec(s,f)
+    val result=s.job.findings.single()
+    check(result.primaryIssue==ClaimIssue.MISLEADING_IMPLICATION && result.verdict==Verdict.MISLEADING)
+    check(f.count==3)
 }
 @Test fun optionalFieldsDoNotBreakReportOrManufactureSupport() = runBlocking {
     val s=state(InputKind.LINK)
@@ -219,7 +248,7 @@ private suspend fun runEvidenceCase(
     val researchInstructions=instructions.substringAfter('\n').substringBefore("\nIn the final answer,")
     val digest=java.security.MessageDigest.getInstance("SHA-256")
         .digest(researchInstructions.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
-    check(digest=="49dce6dd06c8c7d9b44996e316563b7b35759bdde940666e0b32f73d340fc371")
+    check(digest=="a928445b75ba41d6b93250f4ad67a6a200fceea8868eb882632621995075d7de")
     check(f.webFlags==listOf(true) && result.research.assessment==ClaimAssessment.NO_EVIDENCE)
 }
 @Test fun wrappedTimeoutAfterFirstClaimPausesAndResumesSameJob() = runBlocking {

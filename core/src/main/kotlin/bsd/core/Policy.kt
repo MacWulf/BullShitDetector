@@ -41,7 +41,9 @@ object EvidencePolicy {
         fail(EvidenceCheck.VERSION,e.version <= 0)
         fail(EvidenceCheck.CLAIM_ID,e.claimId != c.id)
         fail(EvidenceCheck.PRODUCT_ID,e.productId != c.productId)
-        fail(EvidenceCheck.CONDITIONS,e.conditions != c.conditions)
+        // Scope equivalence is semantic: the existing applicability flag carries that decision.
+        // If a claim has a material condition, require the evidence to describe its scope.
+        fail(EvidenceCheck.CONDITIONS,c.conditions.isNotBlank() && e.conditions.isBlank())
         fail(EvidenceCheck.RELEVANCE,!e.relevant)
         fail(EvidenceCheck.APPLICABILITY,!e.applicable)
         fail(EvidenceCheck.QUALITY,!e.qualityAdequate)
@@ -59,7 +61,7 @@ object EvidencePolicy {
         return applicability to provenance
     }
 }
-class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-8") {
+class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-9") {
     // Research semantics provided by authorized adapter, not raw model JSON. Draft policy, no release approval.
     fun evaluate(claim: Claim, research: Research, now: Long, verifiedCitationIds: Set<String>): Finding {
         require(claim.valid())
