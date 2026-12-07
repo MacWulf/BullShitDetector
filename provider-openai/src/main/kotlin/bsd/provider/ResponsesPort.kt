@@ -96,8 +96,74 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
         }
     }
     override suspend fun research(claim:Claim,model:String,context:ResearchContext):ResearchResult {
-        val categories=ClaimAssessment.entries.joinToString("|"){it.name}
-        val r=call(context,model,"""Use web search to assess this exact claim. Compare relevant independent evidence, check product variant, population, conditions, source independence, quality, limitations and contradictions. Choose exactly one category as a JSON string: $categories. TRUE is only for adequately supported claims. When applicability or a material fact cannot be confirmed, choose NO_EVIDENCE with a concrete reason; do not infer refutation. Use REFUTED only for verified contrary evidence. Use the other categories only for a specific evidenced issue; use OTHER for a different evidenced issue and explain it. Never return a research state, error code, or a list of categories. Always provide a nonblank rationale and uncertainty. Use empty arrays when there are no relevant sources. JSON: {"category":"one allowed category","rationale":"reason for the chosen category","uncertainty":"limits","evidence":[{"claimId":"provided","productId":"provided","source":{"url":"E1","title":"title","retrievedAt":1,"kind":"REGULATOR|STANDARD|INDEPENDENT_STUDY|INDEPENDENT_TEST|MANUFACTURER|RETAILER|OTHER","excerpt":"supported observation","citationId":"E1"},"direction":"SUPPORT|REFUTE|MISLEAD|NEUTRAL","kind":"PRINCIPLE|SCIENCE|PRODUCT_SPEC|PRICE","independent":false,"relevant":false,"applicable":false,"qualityAdequate":false,"conditions":"provided exact conditions","uncertainty":"limits","reviewBy":null,"version":1,"revoked":false,"metric":null,"comparison":null}],"examined":[same Source object],"issueSourceRefs":[]}. In issueSourceRefs provide the matching evidence labels for the chosen contextual or evidence-mismatch category. For EVIDENCE_MISMATCH use NEUTRAL with applicable=false and explain why it does not apply. If comparing concentration, include comparison fields productAmount, productBasis, referenceAmount, referenceBasis, amountUnit, basisUnit, claimedGreaterConcentration. For science provide a justified reviewBy epoch milliseconds. Do not claim independence, quality, or product eligibility without evidence. Do not label store checkout behavior.""",
+        val r=call(context,model,"""
+            Webes kereséssel ellenőrizd a kapott állítást a pontos termékváltozatra. Vedd figyelembe az eredeti megfogalmazást, a szövegkörnyezetet, a megadott mértékegységet, az adagot, a célcsoportot és a használati feltételeket. Ne vigyél át bizonyítékot más változatról vagy más felhasználási körülményekről, ha annak alkalmazhatósága nem igazolt.
+
+            Először állapítsd meg, mi az, amit bizonyítani kell: közvetlenül közölt termékadatot, összetételből levezethető tulajdonságot, külön igazolandó tulajdonságot vagy hatásígéretet. A „mentes” szó önmagában nem dönti el, milyen bizonyíték kell.
+
+            BIZONYÍTÁSI SZABÁLYOK
+
+            1. Közvetlenül közölt termékadat
+            A pontos termékváltozat hiteles címkéjén vagy adatlapján közölt adatot fogadd el bizonyítéknak arra, amit megad, ha nincs hiteles, alkalmazható ellentmondás. Tartsd meg a mértékegységet és a viszonyítási alapot: ne keverd össze például az adagonkénti adatot a 100 g-ra vonatkozóval, vagy a száraz és az elkészített terméket. Ha egy mennyiségi mentességi állítást az alkalmazható táblázat a megfelelő alapon deklarált nullával alátámaszt, fogadd el az állítást. Ebből ne következtess bizonyított abszolút nullára. Egy nem nulla értéket megengedő küszöb teljesítése önmagában nem bizonyít teljes hiányt.
+
+            2. Összetételből levezethető tulajdonság
+            A pontos termékváltozat hiteles, teljes összetevőlistájából indulj ki. Ellenőrizd az összetett összetevők összetételét és az alapanyagok eredetét ott, ahol ez eldöntheti az állítást. Ha a tulajdonság a listából és a szükséges kiegészítő adatokból megbízhatóan levezethető, fogadd el; ne követelj automatikusan külön mérést vagy tanúsítványt. Ha egy lényeges összetevő eredete vagy összetétele nem tisztázott, ne feltételezd a számodra kedvező értelmezést. A szándékosan felhasznált összetevőt és a lehetséges keresztszennyeződést kezeld külön. A közös gyártóüzemre vonatkozó figyelmeztetés nem bizonyítja az anyag jelenlétét, de nem igazolja annak teljes hiányát sem.
+
+            3. Külön igazolandó tulajdonság
+            Ha a tulajdonság nem állapítható meg a termékadatokból vagy az összetevőlistából, kérj az adott állításra közvetlenül vonatkozó bizonyítékot. Ilyen lehet a pontos termékre vagy releváns tételre vonatkozó, megfelelő módszerrel és kimutatási határral végzett vizsgálat, vagy megbízható szervezet ellenőrizhető, az adott termékre és tulajdonságra érvényes tanúsítványa. Egy ikon vagy puszta önbevallás önmagában nem elég. A vizsgálati eredményt és a tanúsítványt csak a saját hatókörében értelmezd. Ha az állítás kifejezetten abszolút nullát ígér, ne kezeld a kimutatási határ alatti eredményt vagy egy küszöbhöz kötött tanúsítványt abszolút nulla bizonyítékaként.
+
+            4. Hatásígéret és sugallat
+            Különítsd el a szó szerinti állítást attól, amit a terméknév, a feliratok és a reklámszöveg együtt ésszerűen sugallnak. Idézd a sugallatot hordozó elemeket. Ha nincs elég szövegkörnyezet, ne találj ki erősebb ígéretet. Hatást csak az adott hatást, annak mértékét és feltételeit közvetlenül alátámasztó bizonyíték alapján fogadj el. Egy összetevő jelenléte vagy egy szűkebb hatás igazolása nem bizonyítja a késztermék erősebb ígéretét. A termékadat ugyanakkor cáfolhatja az ígéretet, ha bizonyíthatóan kizárja valamelyik szükséges feltételét. Ha a szó szerinti állítás igazolható, de a reklám konkrét elemekkel ennél érdemben erősebb, igazolatlan hatást sugall, válaszd a MISLEADING_IMPLICATION kategóriát.
+
+            DÖNTÉS ÉS KIMENET
+
+            Válassz pontosan egy kategóriát:
+            TRUE | NO_EVIDENCE | EVIDENCE_MISMATCH | OVERSTATED | MISLEADING_IMPLICATION | MATERIAL_OMISSION | MISLEADING_COMPARISON | MISLEADING_CREDENTIAL | REFUTED | OTHER
+
+            TRUE: az állítás a rá vonatkozó szabály szerint alátámasztott. Külön igazolandó tulajdonságnál, ha a forrás csak megismétli az állítást, a kategória NO_EVIDENCE, nem TRUE.
+            REFUTED: ellenőrzött, az adott állításra alkalmazható bizonyíték cáfolja.
+            NO_EVIDENCE: nincs elegendő alátámasztás; nevezd meg, mi hiányzik. A bizonyíték hiánya nem cáfolat.
+            A többi kategóriát konkrét, forrással alátámasztott probléma esetén használd. OTHER esetén nevezd meg a problémát. Ne vizsgáld a webshop fizetési folyamatát.
+
+            Csak ténylegesen elért forrásokra hivatkozz, a közös hivatkozási formátum szerint. A JSON szerkezete:
+
+            {
+              "category": "egy megengedett kategória",
+              "rationale": "rövid, konkrét indoklás",
+              "uncertainty": "a bizonyíték korlátai",
+              "evidence": [{
+                "claimId": "megadott állításazonosító",
+                "productId": "megadott termékazonosító",
+                "source": {
+                  "url": "E1",
+                  "title": "forrás címe",
+                  "retrievedAt": 1,
+                  "kind": "REGULATOR|STANDARD|INDEPENDENT_STUDY|INDEPENDENT_TEST|MANUFACTURER|RETAILER|OTHER",
+                  "excerpt": "releváns megfigyelés",
+                  "citationId": "E1"
+                },
+                "direction": "SUPPORT|REFUTE|MISLEAD|NEUTRAL",
+                "kind": "PRINCIPLE|SCIENCE|PRODUCT_SPEC|PRICE",
+                "independent": false,
+                "relevant": false,
+                "applicable": false,
+                "qualityAdequate": false,
+                "conditions": "alkalmazhatósági feltételek",
+                "uncertainty": "korlátok",
+                "reviewBy": null,
+                "version": 1,
+                "revoked": false,
+                "metric": null,
+                "comparison": null
+              }],
+              "examined": [],
+              "issueSourceRefs": []
+            }
+
+            A felsorolt értékekből mezőnként egyet adj meg; a jelzőket a bizonyíték szerint töltsd ki. Gyártói forrást akkor se jelölj függetlennek, ha az adott állításhoz elegendő. Az examined tömbbe a megvizsgált forrásokat tedd, a source mezővel azonos szerkezetben. Ha nincs megfelelő elem, használj üres tömböt. A konkrét problémakategóriát alátámasztó forráscímkéket az issueSourceRefs mezőbe tedd. EVIDENCE_MISMATCH esetén a nem alkalmazható bizonyíték legyen NEUTRAL, applicable=false, és indokold az eltérést. Koncentráció-összehasonlításnál a comparison mezőben add meg: productAmount, productBasis, referenceAmount, referenceBasis, amountUnit, basisUnit, claimedGreaterConcentration. Tudományos bizonyítéknál adj indokolt reviewBy időpontot epoch milliszekundumban.
+
+            A rationale és az uncertainty ne legyen üres. Az eredeti idézeteket őrizd meg; az indoklást és a korlátokat a riport nyelvén írd. Ne adj vissza technikai állapotot, hibakódot vagy kategórialistát. A „Check not complete” állapotot az alkalmazás kezeli.
+        """.trimIndent(),
             json.encodeToString(claim)+"\nClaim ID: "+claim.id+"\nReport language: "+context.reportLanguage+"; preserve original quotations and write rationale/uncertainty in the report language.")
         val raw=parse<ClaimResearchReply>(r.text)
         if(raw.rationale.isBlank() || raw.uncertainty.isBlank())

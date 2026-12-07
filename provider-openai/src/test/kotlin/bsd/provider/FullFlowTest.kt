@@ -52,12 +52,13 @@ private class Fake:OfficialResponsesTransport {
     var granted=true
     var photoCalls=0
     val webFlags=mutableListOf<Boolean>()
+    val sentInstructions=mutableListOf<String>()
     private val responses=java.util.ArrayDeque<() -> CompletedResponse>()
     fun response(text:String,citations:Set<RetrievedCitation> = verified, web:Boolean=true) { responses.add { CompletedResponse(text,citations,true,web) } }
     fun failure(kind:FailureKind,reason:String="fixture"){responses.add { throw ProviderFailure(kind,reason) }}
     override suspend fun grant(accountId:String)=if(granted) PlanGrant(code,code,setOf("resource.invoke","chatgpt.tokens.use.direct"),setOf(code)) else null
     override suspend fun complete(accountId:String,model:String,instructions:String,data:String,photoId:String?,web:Boolean):CompletedResponse {
-        count++; webFlags.add(web); if(photoId!=null)photoCalls++; return responses.removeFirst().invoke()
+        count++; webFlags.add(web); sentInstructions.add(instructions); if(photoId!=null)photoCalls++; return responses.removeFirst().invoke()
     }
 }
 private fun state(kind:InputKind=InputKind.NAME):MemoryStore {
@@ -68,6 +69,17 @@ private suspend fun exec(s:MemoryStore,f:Fake,session:SessionPort=active) {
     Analyze(s,session,OpenAiResearchAdapter(f,{200}),EmptyKnowledge,DecisionEngine(),{200}).execute(code,code)
 }
 class FullFlowTest {
+@Test fun productionResearchUsesTheLiveTestedPrompt() = runBlocking {
+    val f=Fake()
+    f.response(researchBody(c1,ClaimAssessment.NO_EVIDENCE))
+    val result=OpenAiResearchAdapter(f,{200}).research(c1,code,ResearchContext(code,code,"en"))
+    val instructions=f.sentInstructions.single()
+    val researchInstructions=instructions.substringAfter('\n').substringBefore("\nIn the final answer,")
+    val digest=java.security.MessageDigest.getInstance("SHA-256")
+        .digest(researchInstructions.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+    check(digest=="d2ea9714376aa96dc4556c03bc8ca3d74451af473368d047cf2ee6f8d9f13011")
+    check(f.webFlags==listOf(true) && result.research.assessment==ClaimAssessment.NO_EVIDENCE)
+}
 @Test fun wrappedTimeoutAfterFirstClaimPausesAndResumesSameJob() = runBlocking {
     val s=state()
     val f=Fake()
