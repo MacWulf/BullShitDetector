@@ -24,3 +24,5 @@ Intentional adaptations: one active product (no queue UI); Android system camera
   Keep claim and source details in native dialogs, per the existing adaptation.
 - Known decision codes map to fixed EN/HU copy; arbitrary codes are not shown.
   This changes presentation only, not the evidence rules, access or retention.
+
+- BSD-56: show extracted claims immediately in stable ID order. A shared, decorative spinning gear and localized progress text mark pending cards during research. Saved findings replace the progress marker on the same cards. After a stop, unfinished cards show “Not checked”, without a verdict.

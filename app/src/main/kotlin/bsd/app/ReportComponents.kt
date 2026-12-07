@@ -1,11 +1,19 @@
 package bsd.app
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -96,19 +104,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         Text(c.t("Cancel analysis","Vizsgálat megszakítása"))
     }
     Text(c.t("Absence of a flag is not proof of all claims.","A jelzés hiánya nem igazolja az összes állítást."))
-    if(j.findings.isNotEmpty()) Text(c.t("Claims","Állítások"),style=MaterialTheme.typography.titleLarge)
-    j.findings.forEach { f ->
-        OutlinedCard(onClick={selectedClaim=f},modifier=Modifier.fillMaxWidth().testTag("claim_"+f.claim.id),
-            colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),
-            border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
-            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                VerdictBadge(f,c)
-                Text(f.claim.original,style=MaterialTheme.typography.titleMedium)
-                Text(c.claimExplanation(f.verdict,f.decisionReason),style=MaterialTheme.typography.bodyMedium)
-                Text(c.t("Claim details","Állítás részletei"),color=MaterialTheme.colorScheme.primary)
-            }
-        }
-    }
+    ClaimCards(j,c) { selectedClaim=it }
     if(onRecheck!=null) FilledTonalButton(onClick=onRecheck,modifier=Modifier.fillMaxWidth()) {
         Text(c.t("Check again","Új ellenőrzés"))
     }
@@ -148,6 +144,63 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
             if(sources.isEmpty()) Text(c.t("No source recorded for this claim.","Ehhez az állításhoz nincs rögzített forrás."))
             sources.forEach { item ->
                 OutlinedButton(onClick={selectedSource=item},modifier=Modifier.fillMaxWidth()) { Text(item.title) }
+            }
+        }
+    }
+}
+
+/** Render the durable extraction list, then update cards in place as findings arrive. */
+@Composable internal fun ClaimCards(job: AnalysisJob, c: Copy, onFinding: (Finding) -> Unit) {
+    val findings = remember(job.findings) { job.findings.associateBy { it.claim.id } }
+    val claims = remember(job.claims, findings) {
+        // Keep evidence from old snapshots even if their extracted lists are incomplete.
+        (job.claims + findings.values.map { it.claim }).distinctBy { it.id }.sortedBy { it.id }
+    }
+    if(claims.isEmpty()) return
+    Text(c.t("Claims","Állítások"),style=MaterialTheme.typography.titleLarge)
+    val researching = job.stage == JobStage.RESEARCHING
+    val rotation = if(researching && claims.any { it.id !in findings }) {
+        rememberInfiniteTransition(label="claim progress").animateFloat(
+            initialValue=0f,targetValue=360f,
+            animationSpec=infiniteRepeatable(tween(1600,easing=LinearEasing)),label="gear rotation")
+    } else null
+    for(claim in claims) key(claim.id) {
+        val finding = findings[claim.id]
+        val modifier = Modifier.fillMaxWidth().testTag("claim_"+claim.id)
+        val border = BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)
+        val colors = CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)
+        if(finding == null) {
+            OutlinedCard(modifier=modifier,colors=colors,border=border) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(rotation != null) {
+                        val tint = MaterialTheme.colorScheme.primary
+                        Surface(color=tint.copy(alpha=0.1f),contentColor=tint,shape=MaterialTheme.shapes.small) {
+                            Row(Modifier.padding(horizontal=10.dp,vertical=5.dp),
+                                verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                                Icon(painterResource(R.drawable.ic_claim_gear),contentDescription=null,
+                                    modifier=Modifier.size(18.dp).testTag("claim_gear_"+claim.id)
+                                        .graphicsLayer { rotationZ=rotation.value })
+                                Text(c.t("Verification in progress","Ellenőrzés folyamatban"),
+                                    style=MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    } else {
+                        val label = if(job.stage.runsWorker) c.t("Waiting to be checked","Ellenőrzésre vár")
+                            else c.t("Not checked","Nem lett ellenőrizve")
+                        StatusBadge(label,Color(0xFF475D76))
+                    }
+                    Text(claim.original,style=MaterialTheme.typography.titleMedium)
+                }
+            }
+        } else {
+            OutlinedCard(onClick={onFinding(finding)},modifier=modifier,colors=colors,border=border) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    VerdictBadge(finding,c)
+                    Text(claim.original,style=MaterialTheme.typography.titleMedium)
+                    Text(c.claimExplanation(finding.verdict,finding.decisionReason),style=MaterialTheme.typography.bodyMedium)
+                    Text(c.t("Claim details","Állítás részletei"),color=MaterialTheme.colorScheme.primary)
+                }
             }
         }
     }
