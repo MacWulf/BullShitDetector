@@ -46,8 +46,8 @@ class PolicyTest {
         assertEquals(Verdict.SUBSTANTIATED,engine.evaluate(c,result(e(Direction.SUPPORT)),2,setOf("s1")).verdict)
         val manufacturer=e(Direction.SUPPORT).copy(source=s.copy(kind=SourceKind.MANUFACTURER),independent=false)
         val label=engine.evaluate(c,result(manufacturer),2,setOf("s1"))
-        assertEquals(Verdict.SUBSTANTIATED,label.verdict)
-        assertEquals(listOf(manufacturer),label.research.evidence)
+        assertEquals(Verdict.UNSUBSTANTIATED,label.verdict)
+        assertTrue(label.research.evidence.isEmpty())
     }
 
     @Test fun genuinelyIncompleteChecksRemainUnresolvedEvenWithConflictingEvidence() {

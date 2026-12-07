@@ -23,27 +23,52 @@ object InputPolicy {
 object EvidencePolicy {
     fun sourceValid(s: Source) = InputPolicy.publicHttps(s.url) && s.title.isNotBlank() &&
         s.excerpt.isNotBlank() && s.citationId.isNotBlank() && s.retrievedAt > 0
-    fun applicable(e: Evidence, c: Claim, now: Long, citations: Set<String>): Boolean {
+    fun applicable(e: Evidence, c: Claim, now: Long, citations: Set<String>,
+                   subject: ClaimSubject? = null): Boolean {
         if (e.direction == Direction.MISLEAD && (e.comparison?.let(Quantities::misleadingConcentration) != true)) return false
         if (e.revoked || e.version <= 0 || e.claimId != c.id || e.productId != c.productId ||
             e.conditions != c.conditions || !e.relevant || !e.applicable || !e.qualityAdequate ||
             !sourceValid(e.source) || e.source.retrievedAt > now ||
-            e.source.citationId !in citations) return false
+            e.source.citationId !in citations || !sourceFits(e,subject)) return false
         return when(e.kind) {
             EvidenceKind.PRINCIPLE -> true
             EvidenceKind.SCIENCE -> e.reviewBy != null && e.reviewBy >= now
             EvidenceKind.PRODUCT_SPEC -> e.reviewBy == null || e.reviewBy >= now
+            EvidenceKind.CERTIFICATION -> e.reviewBy == null || e.reviewBy >= now
             EvidenceKind.PRICE -> false
         }
     }
+    private val independentSources = setOf(SourceKind.REGULATOR, SourceKind.STANDARD,
+        SourceKind.INDEPENDENT_STUDY, SourceKind.INDEPENDENT_TEST)
+    private fun sourceFits(e: Evidence, subject: ClaimSubject?): Boolean {
+        val independent = e.independent && e.source.kind in independentSources
+        val certificate = e.independent && e.source.kind in setOf(SourceKind.CERTIFIER, SourceKind.REGULATOR) &&
+            e.kind == EvidenceKind.CERTIFICATION
+        // Neutral, relevant observations can explain a negative rationale but cannot create a green verdict.
+        if (e.direction == Direction.NEUTRAL) return true
+        // A declared data point can refute a claim (e.g. the listed active ingredient is absent);
+        // it cannot substantiate a promised outcome.
+        if (e.direction == Direction.REFUTE && e.kind == EvidenceKind.PRODUCT_SPEC &&
+            e.source.kind == SourceKind.MANUFACTURER) return true
+        return when(subject) {
+            ClaimSubject.DECLARED_DATA -> e.kind == EvidenceKind.PRODUCT_SPEC &&
+                (independent || e.source.kind == SourceKind.MANUFACTURER)
+            ClaimSubject.VERIFIED_ATTRIBUTE -> certificate ||
+                (e.independent && e.source.kind == SourceKind.INDEPENDENT_TEST && e.kind == EvidenceKind.PRODUCT_SPEC)
+            ClaimSubject.EFFECT -> independent && e.kind == EvidenceKind.SCIENCE
+            // Legacy/mock reports may omit this field. Do not silently treat an unknown
+            // claim as a manufacturer-only fact or accept an unscoped certificate.
+            ClaimSubject.OTHER, null -> independent && e.kind != EvidenceKind.CERTIFICATION
+        }
+    }
 }
-class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-6") {
+class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-7") {
     // Research semantics provided by authorized adapter, not raw model JSON. Draft policy, no release approval.
     fun evaluate(claim: Claim, research: Research, now: Long, verifiedCitationIds: Set<String>): Finding {
         require(claim.valid())
         val examined = research.examined.filter { EvidencePolicy.sourceValid(it) &&
             it.citationId in verifiedCitationIds && it.retrievedAt <= now }.distinctBy { it.citationId }
-        val accepted = research.evidence.filter { EvidencePolicy.applicable(it, claim, now, verifiedCitationIds) }
+        val accepted = research.evidence.filter { EvidencePolicy.applicable(it, claim, now, verifiedCitationIds,research.subject) }
             .distinctBy { it.id }.sortedBy { it.id }
         val directions = accepted.map { it.direction }.toSet()
         val conflict = Direction.SUPPORT in directions && (Direction.REFUTE in directions || Direction.MISLEAD in directions)
@@ -55,7 +80,7 @@ class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-6") {
         val acceptedRefs = accepted.map { it.source.citationId }.toSet()
         val mismatchRefs = research.evidence.filter {
             !it.applicable && it.direction == Direction.NEUTRAL &&
-                EvidencePolicy.applicable(it.copy(applicable=true),claim,now,verifiedCitationIds)
+                EvidencePolicy.applicable(it.copy(applicable=true),claim,now,verifiedCitationIds,research.subject)
         }.map { it.source.citationId }.toSet()
         val verifiedObservations = research.observations.filter { note ->
             note.explanation.isNotBlank() && note.explanation.length <= 800 &&

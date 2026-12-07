@@ -29,8 +29,9 @@ internal fun stableId(vararg values: String): String {
         source.isNotBlank() && capturedAt > 0 &&
         (!implicit || !interpretation.isNullOrBlank())
 }
-@Serializable enum class SourceKind { MANUFACTURER, RETAILER, REGULATOR, STANDARD, INDEPENDENT_STUDY, INDEPENDENT_TEST, OTHER }
-@Serializable enum class EvidenceKind { PRINCIPLE, SCIENCE, PRODUCT_SPEC, PRICE }
+@Serializable enum class SourceKind { MANUFACTURER, RETAILER, REGULATOR, STANDARD, INDEPENDENT_STUDY, INDEPENDENT_TEST, OTHER, CERTIFIER }
+@Serializable enum class EvidenceKind { PRINCIPLE, SCIENCE, PRODUCT_SPEC, PRICE, CERTIFICATION }
+@Serializable enum class ClaimSubject { DECLARED_DATA, VERIFIED_ATTRIBUTE, EFFECT, OTHER }
 @Serializable enum class Direction { SUPPORT, REFUTE, MISLEAD, NEUTRAL }
 @Serializable data class Source(val url: String, val title: String, val retrievedAt: Long, val kind: SourceKind,
     val excerpt: String, val citationId: String)
@@ -57,7 +58,8 @@ internal fun stableId(vararg values: String): String {
 @Serializable data class ClaimObservation(val issue: ClaimIssue, val sourceRefs: List<String>, val explanation: String)
 @Serializable data class Research(val evidence: List<Evidence>, val examined: List<Source>,
     val closure: Closure, val rationale: String, val uncertainty: String,
-    val observations: List<ClaimObservation> = emptyList(), val assessment: ClaimAssessment? = null)
+    val observations: List<ClaimObservation> = emptyList(), val assessment: ClaimAssessment? = null,
+    val subject: ClaimSubject? = null)
 @Serializable enum class Verdict { SUBSTANTIATED, MISLEADING, UNSUBSTANTIATED, CONTRADICTED, UNVERIFIABLE }
 @Serializable data class Finding(val claim: Claim, val verdict: Verdict?, val research: Research,
     val ruleVersion: String, val evaluatedAt: Long, val conflict: Boolean = false,
