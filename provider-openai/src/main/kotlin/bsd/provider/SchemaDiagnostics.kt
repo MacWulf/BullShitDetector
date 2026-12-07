@@ -72,3 +72,46 @@ internal fun schemaProblem(body: String, schema: SerialDescriptor): SchemaProble
 internal fun reportSchema(stage: ResponseStage, problem: SchemaProblem) {
     Diagnostics.record(DiagnosticEvent.STRUCTURED_SCHEMA_DETAIL, stage.ordinal+1, problem.failure.ordinal+1, problem.field.ordinal)
 }
+
+/** Project objects only at contract-owned positions. Keep wrong shapes and known values for validation. */
+@OptIn(ExperimentalSerializationApi::class)
+internal fun projectResponse(root: JsonElement, schema: SerialDescriptor, stage: ResponseStage): Pair<JsonElement,Int> {
+    var dropped=0
+    fun project(node: JsonElement, names: Set<String>, child: (String,JsonElement)->JsonElement): JsonElement {
+        if(node !is JsonObject) return node
+        val fields=node.filterKeys { it in names }
+        dropped+=node.size-fields.size
+        return JsonObject(fields.mapValues { (key,value) -> child(key,value) })
+    }
+    fun rows(node: JsonElement, child: (JsonElement)->JsonElement): JsonElement =
+        if(node is JsonArray) JsonArray(node.map(child)) else node
+    fun source(node: JsonElement) = project(node, sourceFields) { _,v -> v }
+    fun walk(node: JsonElement, desc: SerialDescriptor): JsonElement = when(desc.kind) {
+        StructureKind.CLASS, StructureKind.OBJECT -> {
+            val indices=(0 until desc.elementsCount).associateBy { desc.getElementName(it) }
+            project(node,indices.keys) { key,value ->
+                when {
+                    desc === schema && stage==ResponseStage.EXTRACTION && key=="claims" ->
+                        rows(value) { project(it,claimFields) { _,v -> v } }
+                    desc === schema && stage==ResponseStage.RESEARCH && key=="examined" ->
+                        rows(value,::source)
+                    desc === schema && stage==ResponseStage.RESEARCH && key=="evidence" ->
+                        rows(value) { project(it,evidenceFields) { k,v -> when(k) {
+                            "source" -> source(v)
+                            "comparison" -> walk(v,bsd.core.ComparisonFacts.serializer().descriptor)
+                            else -> v
+                        } } }
+                    else -> walk(value,desc.getElementDescriptor(indices.getValue(key)))
+                }
+            }
+        }
+        StructureKind.LIST -> rows(node) { walk(it,desc.getElementDescriptor(0)) }
+        else -> node // Scalars and deliberately flexible fields are not reparsed or coerced.
+    }
+    return walk(root,schema) to dropped
+}
+
+private val claimFields=setOf("original","source","interpretation","implicit","pillar","conditions","canonical","synonyms")
+private val sourceFields=setOf("url","title","kind","excerpt")
+private val evidenceFields=setOf("source","direction","kind","independent","relevant","applicable","qualityAdequate",
+    "conditions","uncertainty","reviewBy","revoked","metric","comparison")

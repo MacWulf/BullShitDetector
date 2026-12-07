@@ -86,6 +86,7 @@ class MainActivity:ComponentActivity() {
     var language by rememberSaveable { mutableStateOf(graph.settings.getString("language","en") ?: "en") }
     var model by rememberSaveable { mutableStateOf(graph.settings.getString("model","") ?: "") }
     var notice by remember { mutableStateOf("") }
+    var modelTranscript by remember { mutableStateOf(graph.diagnostics.captureMessages) }
     var diagnosticDetail by remember { mutableStateOf(graph.diagnostics.detailed) }
     var diagnosticNotice by remember { mutableStateOf("") }
     var confirmDiagnosticClear by remember { mutableStateOf(false) }
@@ -349,7 +350,7 @@ class MainActivity:ComponentActivity() {
                     }
                     Text(c.t("Reports stay on this device. Live analysis sends product inputs and photos to OpenAI.",
                         "A jelentések helyben maradnak. Az éles elemzés a termékadatokat és fotókat az OpenAI-nak továbbítja."))
-                    if(account!=null) OutlinedButton(onClick={scope.launch {discardPhoto();graph.signOut(account);session=null;selected=null}}){
+                    if(account!=null) OutlinedButton(onClick={scope.launch {discardPhoto();graph.signOut(account);modelTranscript=false;session=null;selected=null}}){
                         Text(c.t("Sign out","Kijelentkezés"))
                     }
                     if (BuildConfig.PLAN_PREVIEW) Text(c.t(
@@ -363,6 +364,14 @@ class MainActivity:ComponentActivity() {
                         label=c.t("Detailed events","Részletes események"),
                         onCheckedChange={ graph.diagnostics.setDetailed(it); diagnosticDetail=it },
                     )
+                    DiagnosticDetailToggle(
+                        checked=modelTranscript,
+                        tag="bsd_model_transcript",
+                        label=c.t("Save model messages locally (test mode)", "Modellüzenetek mentése helyben (tesztmód)"),
+                        onCheckedChange={ graph.diagnostics.setCaptureMessages(it); modelTranscript=it },
+                    )
+                    Text(c.t("The export may contain private product inputs. Turning this off clears stored model messages.",
+                        "Az export érzékeny termékadatot is tartalmazhat. A kikapcsolás törli a mentett modellüzeneteket."))
                     OutlinedButton(onClick={
                         try { exportDiagnostics.launch("bsd-diagnostics.txt") }
                         catch (_: Exception) {
@@ -406,12 +415,12 @@ class MainActivity:ComponentActivity() {
 
 
 @OptIn(ExperimentalComposeUiApi::class)
-@Composable private fun DiagnosticDetailToggle(checked:Boolean,label:String,onCheckedChange:(Boolean)->Unit) {
+@Composable private fun DiagnosticDetailToggle(checked:Boolean,label:String,tag:String="bsd_diagnostics_detail",onCheckedChange:(Boolean)->Unit) {
     // One labelled accessible control: the surrounding text and the switch toggle the same value.
     Row(
         modifier=Modifier.fillMaxWidth()
             .semantics { testTagsAsResourceId=true }
-            .testTag("bsd_diagnostics_detail")
+            .testTag(tag)
             .toggleable(value=checked,role=Role.Switch,onValueChange=onCheckedChange),
         verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp),

@@ -140,6 +140,56 @@ private suspend fun runEvidenceCase(
         check(listOf("sensitive-title","private-excerpt","bad-private-value","example.com").none(report::contains))
     } finally { Diagnostics.install { _,_,_,_ -> } }
 }
+@Test fun dropsUnknownFieldsAcrossEveryStageAndCapturesMessagesWithCorrelation() = runBlocking {
+    val f=Fake()
+    fun extras(value: JsonObject):JsonObject = JsonObject(value + ("modelSurprise" to JsonPrimitive("unused")))
+    val id=json.parseToJsonElement(idBody()).jsonObject
+    f.response(extras(JsonObject(id + ("candidates" to JsonArray(id.getValue("candidates").jsonArray.map { extras(it.jsonObject) })))).toString())
+    val claims=json.parseToJsonElement(claimsBody(listOf(c1))).jsonObject
+    f.response(extras(JsonObject(claims + ("claims" to JsonArray(claims.getValue("claims").jsonArray.map { extras(it.jsonObject) })))).toString())
+    val research=json.parseToJsonElement(researchBody(c1)).jsonObject
+    val row=research.getValue("evidence").jsonArray.single().jsonObject
+    f.response(extras(JsonObject(research + ("evidence" to JsonArray(listOf(
+        extras(JsonObject(row + ("source" to extras(row.getValue("source").jsonObject))))))))).toString())
+    val messages=java.util.concurrent.ConcurrentLinkedQueue<Triple<Int,ModelMessageKind,Int>>()
+    val filters=java.util.concurrent.ConcurrentLinkedQueue<Pair<Int,Int>>()
+    Diagnostics.install { event,a,b,_ -> if(event==DiagnosticEvent.STRUCTURED_REPLY_FILTERED) filters.add(a to b) }
+    Diagnostics.installModelMessages { stage,kind,text ->
+        check(text.isNotBlank())
+        messages.add(Triple(stage,kind,Diagnostics.runNumber()))
+    }
+    try {
+        val s=state()
+        exec(s,f)
+        check(s.job.stage==JobStage.COMPLETE && s.job.findings.single().verdict==Verdict.SUBSTANTIATED)
+        check(filters.map { it.first }==listOf(1,2,3) && filters.all { it.second>=2 })
+        check(messages.size==12)
+        check((1..3).all { stage -> messages.filter { it.first==stage }.map { it.second }.toSet() == ModelMessageKind.entries.toSet() })
+        check(messages.map{it.third}.distinct().single()>0)
+    } finally { Diagnostics.install { _,_,_,_ -> }; Diagnostics.installModelMessages { _,_,_ -> } }
+}
+
+@Test fun unknownFieldsCannotReplaceRequiredFieldsOrAttestAnInventedSource() = runBlocking {
+    suspend fun failAt(reply:String, extraction:Boolean) {
+        val f=Fake()
+        if(extraction) f.response(idBody())
+        f.response(reply)
+        val s=state()
+        exec(s,f)
+        check(s.job.stage==JobStage.FAILED && s.job.findings.isEmpty())
+    }
+    failAt("""{"definitive":true,"otherCandidates":[]}""",false)
+    failAt("""{"claimsTypo":[],"ignored":"still not claims"}""",true)
+    failAt("""{"claims":{},"ignored":true}""",true)
+    failAt("""{"claims":[{"original":"claim","source":"https://example.net/not-attested","extra":true}],"extra":true}""",true)
+    val f=Fake()
+    f.response(idBody())
+    f.response(claimsBody(listOf(c1)))
+    f.response("""{"assessment":"TRUE","rationale":"reason","extra":true}""")
+    val s=state()
+    exec(s,f)
+    check(s.job.findings.single().verdict==null && s.job.findings.single().decisionReason=="research_response_inconclusive")
+}
 @Test fun semanticScopeDoesNotRequireIdenticalProseOrAllowUnsupportedScope() = runBlocking {
     runEvidenceCase("Sugar-free",SourceKind.MANUFACTURER,"0 g per 100 ml",ClaimAssessment.TRUE,
         Verdict.SUBSTANTIATED,conditions="",evidenceConditions="manufacturer table, 100 ml")
@@ -403,7 +453,6 @@ private suspend fun runEvidenceCase(
         valid + ("category" to JsonPrimitive("LIMIT")),
         valid + ("category" to JsonPrimitive("CHECK_NOT_COMPLETED")),
         valid + ("category" to JsonArray(listOf(JsonPrimitive("TRUE"),JsonPrimitive("REFUTED")))),
-        valid + ("closure" to JsonPrimitive("OPEN")),
         valid + ("rationale" to JsonPrimitive(" "))
     )
     for(fields in bad) {
@@ -411,6 +460,11 @@ private suspend fun runEvidenceCase(
         val error=runCatching { OpenAiResearchAdapter(fake,{200}).research(c1,code,context) }.exceptionOrNull()
         check(error is ProviderFailure && error.kind==FailureKind.INVALID_RESPONSE)
     }
+    val withInjectedClosure=Fake().apply {
+        response(JsonObject(valid + ("closure" to JsonPrimitive("OPEN"))).toString())
+    }
+    val controlled=OpenAiResearchAdapter(withInjectedClosure,{200}).research(c1,code,context)
+    check(controlled.research.closure==Closure.SUFFICIENT)
     for(category in ClaimAssessment.entries) {
         val fake=Fake().apply { response(researchBody(c1,category)) }
         val result=OpenAiResearchAdapter(fake,{200}).research(c1,code,context)

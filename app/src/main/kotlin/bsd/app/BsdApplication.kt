@@ -16,6 +16,7 @@ class BsdApplication : Application() {
         super.onCreate()
         val diagnostics = DeviceDiagnostics(this)
         Diagnostics.install(diagnostics::record)
+        Diagnostics.installModelMessages({ diagnostics.captureMessages },diagnostics::recordModelMessage)
         runCatching { diagnostics.captureUnhandled() }
         Diagnostics.record(DiagnosticEvent.APP_STARTED)
         graph=Graph(this, diagnostics)
@@ -94,7 +95,7 @@ class Graph(val context: Context, val diagnostics: DeviceDiagnostics = DeviceDia
     suspend fun signOut(account:String) {
         store.observe(account).first().filterNot { it.terminal }.forEach { cancel(it) }
         sessions.signOut()
-        runCatching { diagnostics.clear() }
+        runCatching { diagnostics.setCaptureMessages(false); diagnostics.clear() }
         Diagnostics.record(DiagnosticEvent.SIGN_OUT)
     }
 }

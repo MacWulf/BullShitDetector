@@ -11,6 +11,10 @@ import bsd.core.JobStage
 import bsd.core.InputKind
 import bsd.core.ClaimAssessment
 import bsd.core.Verdict
+import bsd.core.ModelMessageKind
+import bsd.core.ModelMessageRedaction
+import java.io.File
+import org.json.JSONObject
 
 class DeviceDiagnostics(private val context: Context) {
     private val prefs = context.getSharedPreferences("bsd-diagnostics", Context.MODE_PRIVATE)
@@ -19,8 +23,59 @@ class DeviceDiagnostics(private val context: Context) {
 
     val detailed get() = prefs.getBoolean("detailed", true)
     fun setDetailed(value: Boolean) { prefs.edit().putBoolean("detailed", value).apply() }
-    fun clear() {
+    private val messagesDir = File(context.noBackupFilesDir, "bsd-model-transcript")
+    private val messageAge = 7L * 24 * 60 * 60 * 1000
+    private val messageBudget = 16L * 1024 * 1024
+    private var ordinal = 0L
+    val captureMessages get() = prefs.getBoolean("model_messages", false)
+    @Synchronized fun setCaptureMessages(value: Boolean) {
+        prefs.edit().putBoolean("model_messages", value).apply()
+        if (!value) messagesDir.listFiles()?.forEach { it.delete() }
+    }
+
+    private fun retainedMessages(now: Long): List<File> {
+        var bytes = 0L
+        return messagesDir.listFiles().orEmpty().sortedByDescending { it.name }.filter { file ->
+            val saved = file.name.substringBefore('-').toLongOrNull() ?: return@filter false
+            val length = file.length()
+            if (saved > now || now-saved > messageAge || bytes+length > messageBudget) {
+                file.delete()
+                false
+            } else {
+                bytes+=length
+                true
+            }
+        }.asReversed()
+    }
+
+    @Synchronized fun recordModelMessage(stage: Int, kind: ModelMessageKind, text: String) {
+        if (!captureMessages || stage !in 1..3) return
+        val now = System.currentTimeMillis()
+        val entry = JSONObject().put("epoch_ms",now).put("run",Diagnostics.runNumber())
+            .put("claim",Diagnostics.claimNumber()).put("stage",stage).put("kind",kind.name)
+            .put("text",ModelMessageRedaction.redact(text))
+        messagesDir.mkdirs()
+        var target: File
+        do {
+            target=File(messagesDir,"$now-"+(++ordinal).toString().padStart(12,'0')+".json")
+        } while (target.exists())
+        val pending=File(messagesDir,"pending")
+        pending.writeText(entry.toString(), Charsets.UTF_8)
+        check(pending.renameTo(target))
+        retainedMessages(now)
+    }
+    @Synchronized private fun writeModelMessages(out: java.io.Writer) {
+        if (!captureMessages) return
+        out.write("\n--- OPT-IN MODEL TRANSCRIPT (JSON lines; may contain private input) ---\n")
+        for (file in retainedMessages(System.currentTimeMillis())) {
+            file.reader(Charsets.UTF_8).use { it.copyTo(out) }
+            out.write("\n")
+        }
+    }
+
+    @Synchronized fun clear() {
         journal.clear()
+        messagesDir.listFiles()?.forEach { it.delete() }
         prefs.edit().remove("pending_crash").apply()
     }
     fun record(event: DiagnosticEvent, a: Int, b: Int, c: Int) = journal.append(event, detailed, a, b, c, Diagnostics.runNumber(), Diagnostics.claimNumber())
@@ -42,8 +97,8 @@ class DeviceDiagnostics(private val context: Context) {
 
     fun export(uri: Uri): Boolean {
         val snapshot = journal.snapshot()
-        val header = "BSD diagnostics v4\n" +
-            "app_version=${BuildConfig.VERSION_NAME}; android_api=${Build.VERSION.SDK_INT}; detailed=$detailed\n" +
+        val header = "BSD diagnostics v5\n" +
+            "app_version=${BuildConfig.VERSION_NAME}; android_api=${Build.VERSION.SDK_INT}; detailed=$detailed; model_transcript=$captureMessages\n" +
             "epoch_ms|event|a|b|c|run|claim\n" +
             "run: ephemeral attempt number, 0 outside analysis; claim: within-attempt ordinal, 0 outside a claim.\n" +
             "RUN_START: a=input kind, b=existing claims, c=existing findings; RUN_END: a=final stage, b=findings, c=claims.\n" +
@@ -65,6 +120,7 @@ class DeviceDiagnostics(private val context: Context) {
             "inputCodes=${InputKind.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
             "categoryCodes=${ClaimAssessment.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
             "verdictCodes=${Verdict.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
+            "STRUCTURED_REPLY_FILTERED: a=response stage (1 identification/2 extraction/3 research), b=dropped unknown fields; STRUCTURED_REPLY_ACCEPTED: a=response stage.\n" +
             "STRUCTURED_SCHEMA_DETAIL: a=1 identification/2 extraction/3 research; b=1 framing/2 invalid JSON/3 missing field/4 unknown field/5 wrong type/6 invalid enum/7 other; c=field code.\n" +
             "schemaFieldCodes=${DiagnosticField.entries.joinToString(",") { "${it.ordinal}:${it.name}" }}\n" +
             "WEB_EVIDENCE: a=completed_stream_events, b=completed_final_calls, c=verified_url_citation_count\n" +
@@ -84,7 +140,7 @@ class DeviceDiagnostics(private val context: Context) {
             "CLAIM_REQUEST_END: a=attempt_local_ordinal, b=0 failed/1 saved/2 not dispatched\n" +
             "OAUTH_EXCHANGE_CAUSE: a=0 sign-in/1 refresh, b=0 none/1 DNS/2 peer/3 TLS/4 timeout/5 connect/6 protocol/7 interrupted/8 socket/9 IO/10 other, c=0 unknown/1 transport/2 OAuth/3 other\n"
         val stream = context.contentResolver.openOutputStream(uri, "wt") ?: return false
-        stream.bufferedWriter(Charsets.UTF_8).use { it.write(header); it.write(snapshot); it.newLine() }
+        stream.bufferedWriter(Charsets.UTF_8).use { it.write(header); it.write(snapshot); it.newLine(); writeModelMessages(it) }
         return true
     }
 }

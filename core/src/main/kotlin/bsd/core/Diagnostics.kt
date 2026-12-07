@@ -25,7 +25,7 @@ enum class DiagnosticEvent(val detail: Boolean = false) {
     RUN_START, RUN_END, RUN_STAGE(true), CLAIM_DECISION(true), STRUCTURED_SCHEMA_DETAIL, SAFE_EXCEPTION,
     RESEARCH_WIRE(true), EVIDENCE_ATTESTATION(true), EVIDENCE_FORM(true),
     EVIDENCE_POLICY(true), EVIDENCE_OUTCOME(true), DECISION_PATH(true), DECISION_INPUT(true),
-    RESEARCH_ROUTE(true), OBSERVATION_OUTCOME(true)
+    RESEARCH_ROUTE(true), OBSERVATION_OUTCOME(true), STRUCTURED_REPLY_FILTERED(true), STRUCTURED_REPLY_ACCEPTED(true)
 }
 
 // Two separate, forward-only bitsets (each <= 8191, below the journal clamp).
@@ -57,6 +57,8 @@ enum class DiagnosticField {
     REFERENCE_AMOUNT, REFERENCE_BASIS, AMOUNT_UNIT, BASIS_UNIT, CLAIMED_GREATER_CONCENTRATION,
     OTHER_KNOWN_FIELD
 }
+
+enum class ModelMessageKind { INSTRUCTIONS, INPUT, REPLY, REPLY_METADATA }
 
 object Diagnostics {
     // Random, ephemeral correlation only. No account, job, request or claim identifiers.
@@ -91,6 +93,17 @@ object Diagnostics {
     fun record(event: DiagnosticEvent, a: Int = 0, b: Int = 0, c: Int = 0) {
         try { sink?.invoke(event, a, b, c) } catch (_: Exception) { /* Diagnostics cannot fail app work. */ }
     }
+    private class MessageSink(val enabled: () -> Boolean, val write: (Int, ModelMessageKind, String) -> Unit)
+    @Volatile private var messageSink: MessageSink? = null
+    fun installModelMessages(enabled: () -> Boolean = { true }, writer: (Int, ModelMessageKind, String) -> Unit) {
+        messageSink=MessageSink(enabled,writer)
+    }
+    fun modelMessage(stage: Int, kind: ModelMessageKind, text: () -> String) {
+        try {
+            messageSink?.takeIf { it.enabled() }?.write?.invoke(stage,kind,text())
+        } catch (_: Exception) { /* Optional local capture. */ }
+    }
+    fun modelMessage(stage: Int, kind: ModelMessageKind, text: String) = modelMessage(stage,kind) { text }
     fun failure(kind: FailureKind, reason: String?) {
         val category = when (kind) {
             FailureKind.AUTH, FailureKind.UNAVAILABLE -> DiagnosticEvent.AUTH_FAILURE
