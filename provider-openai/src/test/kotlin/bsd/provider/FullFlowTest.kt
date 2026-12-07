@@ -120,6 +120,26 @@ private suspend fun runEvidenceCase(
     runEvidenceCase("Research times out",SourceKind.MANUFACTURER,
         "Unused",ClaimAssessment.TRUE,null,timeout=true)
 }
+@Test fun fullTraceShowsWireRowsAndAllFailedChecksWithoutSensitiveValues() = runBlocking {
+    val clock={200L}
+    var persisted=""
+    val journal=DiagnosticJournal(clock,{persisted},{persisted=it})
+    Diagnostics.install { event,a,b,c ->
+        journal.append(event,true,a,b,c,Diagnostics.runNumber(),Diagnostics.claimNumber())
+    }
+    try {
+        runEvidenceCase("sensitive-title-17062",SourceKind.MANUFACTURER,"private-excerpt-8293",
+            ClaimAssessment.TRUE,Verdict.UNSUBSTANTIATED,evidenceConditions="a different scope",
+            evidenceExtra=mapOf("qualityAdequate" to JsonPrimitive("bad-private-value")))
+        val report=journal.snapshot()
+        val checks=(1 shl EvidenceCheck.CONDITIONS.bit) or (1 shl EvidenceCheck.QUALITY.bit)
+        check(report.contains("|EVIDENCE_POLICY|1|$checks|0|"))
+        check(report.contains("|EVIDENCE_ATTESTATION|1|1|1|"))
+        check(report.contains("|CLAIM_DECISION|1|3|1|"))
+        check(report.contains("|DECISION_PATH|11|3|0|"))
+        check(listOf("sensitive-title","private-excerpt","bad-private-value","example.com").none(report::contains))
+    } finally { Diagnostics.install { _,_,_,_ -> } }
+}
 @Test fun optionalFieldsDoNotBreakReportOrManufactureSupport() = runBlocking {
     val s=state(InputKind.LINK)
     val f=Fake()

@@ -22,8 +22,27 @@ enum class DiagnosticEvent(val detail: Boolean = false) {
     SDK_CITATION_MATCH(true), SDK_CITATION_REJECT(true), SDK_CITATION_PART_DONE(true), IDENTIFICATION_CANDIDATES(true),
     OAUTH_EXCHANGE_CAUSE, EXCHANGE_AWAITING_APP(true), STRUCTURED_REPLY_REJECTED, CLAIM_RESEARCH_INCONCLUSIVE, PROVIDER_TIMEOUT,
     CLAIM_FILTER(true), CLAIM_REQUEST_START(true), CLAIM_REQUEST_END(true),
-    RUN_START, RUN_END, RUN_STAGE(true), CLAIM_DECISION(true), STRUCTURED_SCHEMA_DETAIL, SAFE_EXCEPTION
+    RUN_START, RUN_END, RUN_STAGE(true), CLAIM_DECISION(true), STRUCTURED_SCHEMA_DETAIL, SAFE_EXCEPTION,
+    RESEARCH_WIRE(true), EVIDENCE_ATTESTATION(true), EVIDENCE_FORM(true),
+    EVIDENCE_POLICY(true), EVIDENCE_OUTCOME(true), DECISION_PATH(true), DECISION_INPUT(true),
+    RESEARCH_ROUTE(true), OBSERVATION_OUTCOME(true)
 }
+
+// Two separate, forward-only bitsets (each <= 8191, below the journal clamp).
+enum class EvidenceCheck(val group: Int, val bit: Int) {
+    COMPARISON(1,0), REVOKED(1,1), VERSION(1,2), CLAIM_ID(1,3), PRODUCT_ID(1,4),
+    CONDITIONS(1,5), RELEVANCE(1,6), APPLICABILITY(1,7), QUALITY(1,8),
+    URL(2,0), TITLE(2,1), EXCERPT(2,2), CITATION_ID(2,3), RETRIEVAL_TIME(2,4),
+    UNVERIFIED_CITATION(2,5), REVIEW_MISSING(2,6), REVIEW_EXPIRED(2,7), PRICE_KIND(2,8)
+}
+enum class EvidenceWireStep {
+    ACCEPTED, ROW_SHAPE, SOURCE_SHAPE, SOURCE_REFERENCE_MISSING, SOURCE_NOT_ATTESTED,
+    EXCERPT_MISSING, SOURCE_INVALID, DIRECTION_INVALID, KIND_INVALID
+}
+val decisionTracePaths = listOf("research_not_closed", "source_inaccessible", "conflicting_evidence",
+    "unresolved_conflict", "validated_refutation", "validated_misleading_comparison",
+    "validated_contextual_misleading", "validated_support", "verified_evidence_mismatch",
+    "documented_search_no_support", "completed_search_insufficient_support")
 
 typealias DiagnosticSink = (DiagnosticEvent, Int, Int, Int) -> Unit
 

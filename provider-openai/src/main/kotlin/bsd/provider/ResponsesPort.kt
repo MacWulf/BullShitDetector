@@ -206,26 +206,53 @@ class OpenAiResearchAdapter(private val transport:OfficialResponsesTransport,pri
             reportSchema(ResponseStage.RESEARCH,SchemaProblem(SchemaFailure.OTHER,DiagnosticField.RATIONALE))
             throw ProviderFailure(FailureKind.INVALID_RESPONSE,"invalid_structured_output")
         }
-        fun attest(rawSource:JsonElement?):Source? {
-            val obj=rawSource as? JsonObject ?: return null
-            val actual=obj["url"].asText()?.let(r::source) ?: return null
-            val excerpt=obj["excerpt"].asText() ?: return null
+        val wireEvidence=raw.evidence.items()
+        val wireExamined=raw.examined.items()
+        Diagnostics.record(DiagnosticEvent.RESEARCH_WIRE,wireEvidence.size,wireExamined.size,r.citations.size)
+        fun attest(rawSource:JsonElement?, trace: (EvidenceWireStep)->Unit = {}):Source? {
+            val obj=rawSource as? JsonObject ?: return null.also { trace(EvidenceWireStep.SOURCE_SHAPE) }
+            val ref=obj["url"].asText() ?: return null.also { trace(EvidenceWireStep.SOURCE_REFERENCE_MISSING) }
+            val actual=r.source(ref) ?: return null.also { trace(EvidenceWireStep.SOURCE_NOT_ATTESTED) }
+            val excerpt=obj["excerpt"].asText() ?: return null.also { trace(EvidenceWireStep.EXCERPT_MISSING) }
             val kind=SourceKind.entries.firstOrNull { it.name==obj["kind"].asText() } ?: SourceKind.OTHER
             return Source(actual.url,actual.title.ifBlank { obj["title"].asText() ?: "Source" },
                 now(),kind,excerpt,actual.url).takeIf(EvidencePolicy::sourceValid)
+                ?: null.also { trace(EvidenceWireStep.SOURCE_INVALID) }
         }
-        val examined=raw.examined.items().mapNotNull(::attest)
-        val evidence=raw.evidence.items().mapNotNull { item ->
-            val obj=item as? JsonObject ?: return@mapNotNull null
-            val source=attest(obj["source"]) ?: return@mapNotNull null
-            val direction=Direction.entries.firstOrNull { it.name==obj["direction"].asText() } ?: return@mapNotNull null
-            val kind=EvidenceKind.entries.firstOrNull { it.name==obj["kind"].asText() } ?: return@mapNotNull null
-            fun flag(k:String)=(obj[k] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
-            val review=(obj["reviewBy"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
+        val examined=wireExamined.mapIndexedNotNull { i,item ->
+            val ordinal=wireEvidence.size+i+1
+            attest(item) { step -> Diagnostics.record(DiagnosticEvent.EVIDENCE_ATTESTATION,ordinal,step.ordinal+1) }
+                ?.also { Diagnostics.record(DiagnosticEvent.EVIDENCE_ATTESTATION,ordinal,EvidenceWireStep.ACCEPTED.ordinal+1) }
+        }
+        var acceptedIndex=0
+        val evidence=wireEvidence.mapIndexedNotNull { i,item ->
+            val ordinal=i+1
+            fun trace(step:EvidenceWireStep, accepted:Int=0) =
+                Diagnostics.record(DiagnosticEvent.EVIDENCE_ATTESTATION,ordinal,step.ordinal+1,accepted)
+            val obj=item as? JsonObject
+                ?: return@mapIndexedNotNull null.also { trace(EvidenceWireStep.ROW_SHAPE) }
+            val source=attest(obj["source"]) { trace(it) } ?: return@mapIndexedNotNull null
+            val direction=Direction.entries.firstOrNull { it.name==obj["direction"].asText() }
+                ?: return@mapIndexedNotNull null.also { trace(EvidenceWireStep.DIRECTION_INVALID) }
+            val kind=EvidenceKind.entries.firstOrNull { it.name==obj["kind"].asText() }
+                ?: return@mapIndexedNotNull null.also { trace(EvidenceWireStep.KIND_INVALID) }
+            fun bool(k:String)=(obj[k] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+            fun form(k:String)=when { obj[k]==null || obj[k] is kotlinx.serialization.json.JsonNull -> 0
+                bool(k)==false -> 1; bool(k)==true -> 2; else -> 3 }
+            val flags=form("relevant")+4*form("applicable")+16*form("qualityAdequate")+
+                64*form("independent")+256*form("revoked")
+            val conditions=obj["conditions"].conditionsText().orEmpty()
             val comparison=obj["comparison"]?.let { runCatching { json.decodeFromJsonElement(ComparisonFacts.serializer(),it) }.getOrNull() }
-            Evidence(claim.id,claim.productId,source,direction,kind,flag("independent"),flag("relevant"),flag("applicable"),
-                flag("qualityAdequate"),obj["conditions"].conditionsText().orEmpty(),obj["uncertainty"].asText().orEmpty(),
-                review,revoked=flag("revoked"),metric=obj["metric"].asText(),comparison=comparison)
+            val review=(obj["reviewBy"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
+            val shape=(if(claim.conditions.isNotBlank()) 1 else 0)+
+                (if(conditions.isNotBlank()) 2 else 0)+(if(review!=null) 4 else 0)+
+                (if(comparison!=null) 8 else 0)+16*direction.ordinal+64*kind.ordinal+512*source.kind.ordinal
+            Diagnostics.record(DiagnosticEvent.EVIDENCE_FORM,ordinal,flags,shape)
+            trace(EvidenceWireStep.ACCEPTED,++acceptedIndex)
+            Evidence(claim.id,claim.productId,source,direction,kind,bool("independent")==true,
+                bool("relevant")==true,bool("applicable")==true,bool("qualityAdequate")==true,
+                conditions,obj["uncertainty"].asText().orEmpty(),
+                review,revoked=bool("revoked")==true,metric=obj["metric"].asText(),comparison=comparison)
         }
         val issue = raw.category.issue
         val refs = raw.issueSourceRefs.items().takeIf { it.size in 1..8 }

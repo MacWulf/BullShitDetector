@@ -106,6 +106,8 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
         val now = clock()
         val cached = knowledge.lookup(claim, now)
         val cachedFinding = cached?.let { engine.evaluate(claim, it.research, now, it.verifiedCitationIds) }
+        Diagnostics.record(DiagnosticEvent.RESEARCH_ROUTE, if(cachedFinding?.verdict != null) 1 else 2,
+            if(cached == null) 0 else 1)
         return if (cachedFinding?.verdict != null) cachedFinding else {
             checkSession()
             try {

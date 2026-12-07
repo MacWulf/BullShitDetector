@@ -42,13 +42,24 @@ class DeviceDiagnostics(private val context: Context) {
 
     fun export(uri: Uri): Boolean {
         val snapshot = journal.snapshot()
-        val header = "BSD diagnostics v3\n" +
+        val header = "BSD diagnostics v4\n" +
             "app_version=${BuildConfig.VERSION_NAME}; android_api=${Build.VERSION.SDK_INT}; detailed=$detailed\n" +
             "epoch_ms|event|a|b|c|run|claim\n" +
             "run: ephemeral attempt number, 0 outside analysis; claim: within-attempt ordinal, 0 outside a claim.\n" +
             "RUN_START: a=input kind, b=existing claims, c=existing findings; RUN_END: a=final stage, b=findings, c=claims.\n" +
             "RUN_STAGE: a=previous stage, b=next stage, c=findings.\n" +
             "CLAIM_DECISION: a=model category, b=final verdict, c=attested evidence count (0 category/verdict means absent).\n" +
+            "RESEARCH_ROUTE: a=1 cache/2 live, b=cache record present. RESEARCH_WIRE: a=evidence rows, b=examined rows, c=verified URLs.\n" +
+            "EVIDENCE_ATTESTATION: a=wire ordinal (examined rows follow evidence rows), b=wire step, c=engine evidence ordinal (0 if none).\n" +
+            "wireSteps=${bsd.core.EvidenceWireStep.entries.mapIndexed { i,v -> "${i+1}:$v" }.joinToString(",")}\n" +
+            "EVIDENCE_FORM: a=wire ordinal; b=base-4 values for relevance, applicability, quality, independence, revocation (0 missing/null, 1 false, 2 true, 3 nonboolean); c=scope flags (claim has conditions=1, evidence has conditions=2, parsed review=4, parsed comparison=8), plus 16*directionOrdinal, 64*evidenceKindOrdinal, 512*sourceKindOrdinal.\n" +
+            "directionOrder=${bsd.core.Direction.entries.joinToString(",")}; evidenceKindOrder=${bsd.core.EvidenceKind.entries.joinToString(",")}; sourceKindOrder=${bsd.core.SourceKind.entries.joinToString(",")}\n" +
+            "EVIDENCE_POLICY: a=engine evidence ordinal, b=applicability rejection bits, c=provenance/timing/type rejection bits; zero bits means accepted. All failed checks are included.\n" +
+            "policyBits=${bsd.core.EvidenceCheck.entries.joinToString(",") { "${it.group}/${1 shl it.bit}:${it.name}" }}\n" +
+            "EVIDENCE_OUTCOME: a=passed pre-dedup, b=passed after dedup, c=bitmask of accepted directions. DECISION_INPUT: a=closure ordinal+1, b=nonblank rationale, c=examined count.\n" +
+            "closureOrder=${bsd.core.Closure.entries.joinToString(",")}\n" +
+            "DECISION_PATH: a=path code, b=final verdict, c=conflict. OBSERVATION_OUTCOME: a=proposed, b=validated, c=contextual.\n" +
+            "decisionPaths=${bsd.core.decisionTracePaths.mapIndexed { i,v -> "${i+1}:$v" }.joinToString(",")}\n" +
             "SAFE_EXCEPTION: a=component (1 analysis, 2 startup, 3 worker), b=family (0 other,1 timeout,2 DNS,3 TLS,4 IO,5 security,6 argument,7 state,8 null,9 memory).\n" +
             "stageCodes=${JobStage.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
             "inputCodes=${InputKind.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +

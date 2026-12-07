@@ -23,19 +23,40 @@ object InputPolicy {
 object EvidencePolicy {
     fun sourceValid(s: Source) = InputPolicy.publicHttps(s.url) && s.title.isNotBlank() &&
         s.excerpt.isNotBlank() && s.citationId.isNotBlank() && s.retrievedAt > 0
-    fun applicable(e: Evidence, c: Claim, now: Long, citations: Set<String>): Boolean {
-        if (e.direction == Direction.MISLEAD && (e.comparison?.let(Quantities::misleadingConcentration) != true)) return false
-        if (e.revoked || e.version <= 0 || e.claimId != c.id || e.productId != c.productId ||
-            e.conditions != c.conditions || !e.relevant || !e.applicable || !e.qualityAdequate ||
-            !sourceValid(e.source) || e.source.retrievedAt > now ||
-            e.source.citationId !in citations) return false
-        return when(e.kind) {
-            EvidenceKind.PRINCIPLE -> true
-            EvidenceKind.SCIENCE -> e.reviewBy != null && e.reviewBy >= now
-            EvidenceKind.PRODUCT_SPEC -> e.reviewBy == null || e.reviewBy >= now
-            EvidenceKind.CERTIFICATION -> e.reviewBy == null || e.reviewBy >= now
-            EvidenceKind.PRICE -> false
+    fun applicable(e: Evidence, c: Claim, now: Long, citations: Set<String>): Boolean =
+        checks(e,c,now,citations).let { it.first == 0 && it.second == 0 }
+
+    internal fun checks(e: Evidence, c: Claim, now: Long, citations: Set<String>): Pair<Int,Int> {
+        var applicability = 0
+        var provenance = 0
+        fun fail(check: EvidenceCheck, rejected: Boolean) {
+            if(rejected) {
+                val flag = 1 shl check.bit
+                if(check.group == 1) applicability = applicability or flag
+                else provenance = provenance or flag
+            }
         }
+        fail(EvidenceCheck.COMPARISON,e.direction == Direction.MISLEAD && e.comparison?.let(Quantities::misleadingConcentration) != true)
+        fail(EvidenceCheck.REVOKED,e.revoked)
+        fail(EvidenceCheck.VERSION,e.version <= 0)
+        fail(EvidenceCheck.CLAIM_ID,e.claimId != c.id)
+        fail(EvidenceCheck.PRODUCT_ID,e.productId != c.productId)
+        fail(EvidenceCheck.CONDITIONS,e.conditions != c.conditions)
+        fail(EvidenceCheck.RELEVANCE,!e.relevant)
+        fail(EvidenceCheck.APPLICABILITY,!e.applicable)
+        fail(EvidenceCheck.QUALITY,!e.qualityAdequate)
+        val s=e.source
+        fail(EvidenceCheck.URL,!InputPolicy.publicHttps(s.url))
+        fail(EvidenceCheck.TITLE,s.title.isBlank())
+        fail(EvidenceCheck.EXCERPT,s.excerpt.isBlank())
+        fail(EvidenceCheck.CITATION_ID,s.citationId.isBlank())
+        fail(EvidenceCheck.RETRIEVAL_TIME,s.retrievedAt <= 0 || s.retrievedAt > now)
+        fail(EvidenceCheck.UNVERIFIED_CITATION,s.citationId !in citations)
+        fail(EvidenceCheck.REVIEW_MISSING,e.kind == EvidenceKind.SCIENCE && e.reviewBy == null)
+        fail(EvidenceCheck.REVIEW_EXPIRED,e.kind != EvidenceKind.PRINCIPLE && e.kind != EvidenceKind.PRICE &&
+            e.reviewBy?.let { it < now } == true)
+        fail(EvidenceCheck.PRICE_KIND,e.kind == EvidenceKind.PRICE)
+        return applicability to provenance
     }
 }
 class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-8") {
@@ -44,9 +65,18 @@ class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-8") {
         require(claim.valid())
         val examined = research.examined.filter { EvidencePolicy.sourceValid(it) &&
             it.citationId in verifiedCitationIds && it.retrievedAt <= now }.distinctBy { it.citationId }
-        val accepted = research.evidence.filter { EvidencePolicy.applicable(it, claim, now, verifiedCitationIds) }
+        val candidates = research.evidence.filterIndexed { index, item ->
+            val (applicability, provenance) = EvidencePolicy.checks(item,claim,now,verifiedCitationIds)
+            Diagnostics.record(DiagnosticEvent.EVIDENCE_POLICY,index+1,applicability,provenance)
+            applicability == 0 && provenance == 0
+        }
+        val accepted = candidates
             .distinctBy { it.id }.sortedBy { it.id }
         val directions = accepted.map { it.direction }.toSet()
+        val directionMask = directions.fold(0) { bits, direction -> bits or (1 shl direction.ordinal) }
+        Diagnostics.record(DiagnosticEvent.EVIDENCE_OUTCOME,candidates.size,accepted.size,directionMask)
+        Diagnostics.record(DiagnosticEvent.DECISION_INPUT,research.closure.ordinal+1,
+            if(research.rationale.isBlank()) 0 else 1,examined.size)
         val conflict = Direction.SUPPORT in directions && (Direction.REFUTE in directions || Direction.MISLEAD in directions)
         val validResearch = research.rationale.isNotBlank()
         // A category proposal is not evidence. Keep only reasons attached to verified,
@@ -92,6 +122,10 @@ class DecisionEngine(val ruleVersion: String = "bsd-universal-draft-8") {
             // This is a closed evidence gap, not a refutation or a retryable technical failure.
             else -> Verdict.UNSUBSTANTIATED to "completed_search_insufficient_support"
         }
+        Diagnostics.record(DiagnosticEvent.DECISION_PATH,decisionTracePaths.indexOf(reason)+1,
+            verdict?.ordinal?.plus(1) ?: 0,if(conflict) 1 else 0)
+        Diagnostics.record(DiagnosticEvent.OBSERVATION_OUTCOME,research.observations.size,verifiedObservations.size,
+            flaggedContext.size)
         val selectedObservations = when(reason) {
             "validated_refutation", "validated_misleading_comparison", "validated_contextual_misleading" -> flaggedContext
             "verified_evidence_mismatch" -> mismatch

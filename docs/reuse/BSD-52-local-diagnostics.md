@@ -45,3 +45,7 @@ Regression: eight fixture claims, typed/wrapped transport timeout after the
 first, then successful resume without re-running the saved verdict. Live
 incident observed separately; the regression does not claim to reproduce the
 provider failure on demand.
+
+### v4: evidence decision trace (BSD-52, reproduced BSD-66)
+
+The locally exported journal follows one claim through cache/live selection, transport and extraction (existing events), wire evidence and citation attestation, per-evidence typed flags and scope presence, all policy rejection checks, accepted/deduplicated directions, observation validation, and exact final decision branch. Event ordinals are scoped to this run and claim. The export includes a self-describing legend. The request prompt, accepted policy, persisted report and auth flow are unchanged. Only fixed codes and bounded numbers are logged, no raw strings, no automatic upload. The existing rolling retention and detailed toggle apply.
