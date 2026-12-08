@@ -22,6 +22,7 @@ jobs:
     outputs:
       demo-artifact: ${{ steps.demo-upload.outputs.artifact-id }}
       plan-artifact: ${{ steps.plan-upload.outputs.artifact-id }}
+      plan-sha256: ${{ steps.plan-hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,11 +59,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: gradle :provider-openai:compileKotlin :sdk-openai:compileJava :app:assembleRelease --no-daemon
       - name: Compile and test BSD app with Token Sharing
-        if: ${{ !cancelled() && startsWith(github.head_ref, 'poc/bsd-2-') }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'poc/bsd-2-') || (github.base_ref == 'main' && github.head_ref == 'develop/bsd-phase-1'))) }}
         run: gradle :sdk-openai:test :provider-openai:test :app:testPlanPreviewUnitTest :app:lintPlanPreview :app:assemblePlanPreview --no-daemon
+      - name: Record exact Plan Flow APK SHA-256
+        id: plan-hash
+        if: ${{ success() && (github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'poc/bsd-2-') || (github.base_ref == 'main' && github.head_ref == 'develop/bsd-phase-1'))) }}
+        run: |
+          sha="$(sha256sum app/build/outputs/apk/planPreview/app-planPreview.apk | cut -d ' ' -f1)"
+          test "${#sha}" -eq 64
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "Plan Flow APK SHA-256: $sha"
       - name: Upload private BSD Token Sharing build
         id: plan-upload
-        if: ${{ success() && startsWith(github.head_ref, 'poc/bsd-2-') }}
+        if: ${{ success() && (github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'poc/bsd-2-') || (github.base_ref == 'main' && github.head_ref == 'develop/bsd-phase-1'))) }}
         uses: actions/upload-artifact@v4
         with:
           name: bsd-plan-preview-apk
@@ -112,7 +121,7 @@ jobs:
 
   plan-flow-smoke:
     needs: build
-    if: ${{ !cancelled() && startsWith(github.head_ref, 'poc/bsd-2-flow-') }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'poc/bsd-2-flow-') || (github.base_ref == 'main' && github.head_ref == 'develop/bsd-phase-1'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -130,6 +139,12 @@ jobs:
         with:
           name: bsd-plan-preview-apk
           path: plan-apk
+      - name: Verify the downloaded APK checksum
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.plan-sha256 }}
+        run: |
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED_SHA256" plan-apk/app-planPreview.apk | sha256sum --check --strict
       - name: Enable KVM for the hosted Android emulator
         shell: bash
         run: |
