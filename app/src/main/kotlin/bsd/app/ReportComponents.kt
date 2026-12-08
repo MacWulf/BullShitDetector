@@ -24,7 +24,9 @@ import bsd.core.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
+private fun productTitle(j:AnalysisJob,c:Copy):String =
+    if(j.photoOnly) c.t("Unidentified product photo","Azonosítatlan termékfotó")
+    else j.product?.let { p ->
     val name=p.name.trim()
     val brand=p.brand.trim().takeUnless { name.equals(it,true) || name.startsWith("$it ",true) }
     listOfNotNull(brand,name,p.variant.trim()).filter { it.isNotBlank() }.joinToString(" ")
@@ -64,6 +66,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
             }
             ProductVerdictSummary(j,c)
             JobStatus(j,c)
+            if(j.photoOnly) StatusBadge(c.t("Photo only","Csak fotó alapján"), Color(0xFF475D76))
             if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) LinearProgressIndicator(Modifier.fillMaxWidth())
             c.progress(j)?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
         }
@@ -88,6 +91,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
             Text(productTitle(j,c),style=MaterialTheme.typography.headlineSmall)
             ProductVerdictSummary(j,c)
             JobStatus(j,c)
+            if(j.photoOnly) StatusBadge(c.t("Photo only","Csak fotó alapján"), Color(0xFF475D76))
             c.problem(j)?.let { Text(it,style=MaterialTheme.typography.bodyMedium) }
             c.progress(j)?.let { Text(it,style=MaterialTheme.typography.labelLarge) }
             if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) {
@@ -95,6 +99,8 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
             }
         }
     }
+    if(j.photoOnly) Text(c.t("No matching product was verified online. Only legible text from the photo was checked.",
+        "Nem találtunk ellenőrizhető online termékegyezést. Csak a fotón olvasható állításokat értékeltük."))
     if(j.simulated) Text(c.t("Synthetic report. Never use as purchasing evidence.","Szimulált jelentés. Vásárlási bizonyítékként nem használható."),color=MaterialTheme.colorScheme.error)
     if(j.stage==JobStage.CLARIFICATION) {
         j.candidates.forEach { p -> OutlinedButton(onClick={scope.launch{graph.confirm(j,p)}}){Text(p.brand+" "+p.name+" "+p.variant)} }
@@ -138,8 +144,9 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         val evidence=finding.research.evidence.filter{it.source.citationId==source.citationId}
         DetailDialog(c.t("Source details","Forrás részletei"),c,{selectedSource=null}) {
             if(j.simulated) Text(c.t("Synthetic source","Szintetikus forrás"),color=MaterialTheme.colorScheme.error)
-            Text(source.title,style=MaterialTheme.typography.titleMedium)
-            if(!j.simulated) Text(source.url)
+            Text(if(source.url==PHOTO_VISIBLE_SOURCE) c.t("Product photo","Termékfotó") else source.title,
+                style=MaterialTheme.typography.titleMedium)
+            if(!j.simulated && source.url!=PHOTO_VISIBLE_SOURCE) Text(source.url)
             Text(source.excerpt)
             if(!j.simulated) Text(java.time.Instant.ofEpochMilli(source.retrievedAt).toString())
             evidence.forEach { item ->
@@ -170,7 +177,9 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
             Text(c.t("Sources","Források"),style=MaterialTheme.typography.titleSmall)
             if(sources.isEmpty()) Text(c.t("No source recorded for this claim.","Ehhez az állításhoz nincs rögzített forrás."))
             sources.forEach { item ->
-                OutlinedButton(onClick={selectedSource=item},modifier=Modifier.fillMaxWidth()) { Text(item.title) }
+                OutlinedButton(onClick={selectedSource=item},modifier=Modifier.fillMaxWidth()) {
+                    Text(if(item.url==PHOTO_VISIBLE_SOURCE) c.t("Product photo","Termékfotó") else item.title)
+                }
             }
         }
     }

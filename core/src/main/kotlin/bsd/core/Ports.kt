@@ -9,7 +9,7 @@ interface SessionPort {
     suspend fun current(): Session?
     suspend fun signOut()
 }
-data class ResearchContext(val accountId:String,val jobId:String,val reportLanguage:String)
+data class ResearchContext(val accountId:String,val jobId:String,val reportLanguage:String,val photoOnly:Boolean=false)
 data class Identification(val candidates: List<Product>, val definitive: Boolean)
 data class ResearchResult(val research: Research, val verifiedCitationIds: Set<String>)
 interface ResearchPort {

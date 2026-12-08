@@ -512,25 +512,78 @@ private suspend fun runEvidenceCase(
     val badData=classifySdkException(IllegalArgumentException("timeout"))
     check(badData.kind==FailureKind.INVALID_RESPONSE && badData.message=="official_provider_request_failed")
 }
+@Test fun photoOnlyUsesTheImageThenClosesFindingsWithoutMoreWebRequests() = runBlocking {
+    val s=state(InputKind.PHOTO); val f=Fake()
+    // A picture-only candidate is not an attested product match, even with definitive=true.
+    f.response(buildJsonObject {
+        put("candidates",json.encodeToJsonElement(listOf(product.copy(provenance=listOf(PHOTO_VISIBLE_SOURCE)))))
+        put("definitive",true)
+    }.toString(),emptySet())
+    val declared=c1.copy(original="10 g/100 ml protein",source=PHOTO_VISIBLE_SOURCE,photoDeclaredData=true)
+    val marketing=c2.copy(original="Doubles energy",source=PHOTO_VISIBLE_SOURCE)
+    val implied=c2.copy(original="Power all day",interpretation="lasts all day",implicit=true,
+        canonical="implied duration",source=PHOTO_VISIBLE_SOURCE,photoDeclaredData=true)
+    f.response(claimsBody(listOf(declared,marketing,implied)),emptySet(),web=false)
+    exec(s,f)
+    check(s.job.photoOnly && s.job.stage==JobStage.COMPLETE && !s.job.canRetry)
+    check(f.count==2 && f.photoCalls==2 && f.webFlags==listOf(true,false))
+    val results=s.job.findings.associateBy { it.claim.original }
+    check(results[declared.original]?.verdict==Verdict.SUBSTANTIATED)
+    check(results[declared.original]?.research?.evidence?.single()?.source?.url==PHOTO_VISIBLE_SOURCE)
+    check(results[marketing.original]?.verdict==Verdict.UNSUBSTANTIATED)
+    check(results[implied.original]?.verdict==Verdict.UNSUBSTANTIATED)
+    check(s.job.findings.all { it.resolved && it.ruleVersion=="bsd-photo-only-1" })
+    check(json.decodeFromString<AnalysisJob>(json.encodeToString(s.job))==s.job)
+}
+@Test fun photoCandidatesWaitAndSelectedVariantUsesTheWebPath() = runBlocking {
+    val s=state(InputKind.PHOTO); val f=Fake()
+    val other=product.copy(variant="XL")
+    f.response(buildJsonObject {
+        put("candidates",json.encodeToJsonElement(listOf(product,other)))
+        put("definitive",false)
+    }.toString())
+    exec(s,f)
+    check(s.job.stage==JobStage.CLARIFICATION && s.job.candidates.toSet()==setOf(product,other))
+    check(f.count==1 && s.job.findings.isEmpty())
+    // Same persisted confirmation shape as Graph.confirm.
+    s.job=s.job.copy(product=other,candidates=emptyList(),stage=JobStage.QUEUED,message=null)
+    f.response(claimsBody(listOf(c1)))
+    f.response(researchBody(c1))
+    exec(s,f)
+    check(s.job.stage==JobStage.COMPLETE && s.job.product==other && !s.job.photoOnly)
+    check(s.job.claims.single().productId==other.id)
+    check(f.photoCalls==1 && f.webFlags==listOf(true,true,true))
+}
+@Test fun photoTechnicalFailuresDoNotMasqueradeAsNoMatch() = runBlocking {
+    for((failure,expected) in listOf(FailureKind.NETWORK to JobStage.PAUSED_NETWORK,
+        FailureKind.INVALID_RESPONSE to JobStage.FAILED, FailureKind.AUTH to JobStage.PAUSED_AUTH)) {
+        val s=state(InputKind.PHOTO); val f=Fake()
+        f.failure(failure); exec(s,f)
+        check(s.job.stage==expected && !s.job.photoOnly && f.count==1 && s.job.findings.isEmpty())
+    }
+    val s=state(InputKind.PHOTO); val f=Fake()
+    f.response("""{"candidates":[],"definitive":false}""",emptySet())
+    f.response(claimsBody(listOf(c1)),verified,web=false)
+    exec(s,f)
+    check(s.job.stage==JobStage.FAILED && s.job.message=="invalid_claim_provenance" && s.job.findings.isEmpty())
+}
 @Test fun auditedResponsesToReportMatrix() = runBlocking {
     for(kind in InputKind.entries){
         val s=state(kind);val f=Fake()
         f.response(idBody())
-        if(kind==InputKind.PHOTO) {
-            f.response(claimsBody(listOf(c1.copy(source="photo:visible"))),emptySet(),web=false)
-        } else f.response(claimsBody(listOf(c1)))
+        f.response(claimsBody(listOf(c1)))
         f.response(researchBody(c1))
         exec(s,f)
         check(s.job.stage==JobStage.COMPLETE && s.job.findings.single().verdict==Verdict.SUBSTANTIATED){s.job.toString()}
-        check(f.count==3 && f.photoCalls==(if (kind==InputKind.PHOTO) 2 else 0))
-        check(f.webFlags==listOf(true,kind!=InputKind.PHOTO,true))
+        check(f.count==3 && f.photoCalls==(if (kind==InputKind.PHOTO) 1 else 0))
+        check(f.webFlags==listOf(true,true,true) && !s.job.photoOnly)
         check(s.job.findings.single().research.evidence.single().source.url==source)
         check(json.decodeFromString<AnalysisJob>(json.encodeToString(s.job))==s.job)
         println("PASS ${kind.name}: identify -> claims -> research -> persisted-model report roundtrip")
     }
     run {
         val s=state(InputKind.PHOTO); val f=Fake()
-        f.response(idBody()); f.response(claimsBody(emptyList()),emptySet(),web=false)
+        f.response("""{"candidates":[],"definitive":false}""",emptySet()); f.response(claimsBody(emptyList()),emptySet(),web=false)
         exec(s,f)
         check(f.webFlags==listOf(true,false) && s.job.stage==JobStage.COMPLETE && s.job.message=="no_checkable_claims")
     }

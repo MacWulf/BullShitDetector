@@ -38,3 +38,7 @@ Scan remains the entry screen and retains the common bottom navigation. The inli
 ## BSD-73
 
 Place a distinct, visually small trash icon in each History card (48 dp target, localized accessible name). The card still opens its report. The trash button opens the existing confirmation dialog for that report; the separate Delete all action is unchanged.
+
+## BSD-11 / BSD-31
+
+Photo identification sends the image through the existing authorized search flow. Only web-attested candidates enter the standard product path; ambiguity uses the existing candidate UI. On a completed search with no attested match, present a Photo only report with no catalog identity or further web calls. Only legible photographed text is evaluated. A check mark in this limited mode means a directly visible declaration, not independent validation; marketing, effects and separate guarantees remain unsubstantiated. An unreadable label has no verdicts. Technical failures retain existing stop and retry behavior. The same scope label appears on Scan and History, and retained source quotations follow existing photo retention policy.

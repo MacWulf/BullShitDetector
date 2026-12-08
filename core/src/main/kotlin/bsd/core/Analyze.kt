@@ -49,19 +49,27 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
                 val result = research.identify(job.input, job.model, context)
                 val candidates = result.candidates.filter { it.valid() }.distinctBy { it.id }
                 if (candidates.isEmpty()) {
-                    save(job.copy(stage=JobStage.NO_PRODUCT, candidates=emptyList(), message=null))
-                    return
+                    if (job.input.kind != InputKind.PHOTO) {
+                        save(job.copy(stage=JobStage.NO_PRODUCT, candidates=emptyList(), message=null))
+                        return
+                    }
+                    // Scope-only identity, not a catalog product and never shared across photos.
+                    photoScopeProduct(job.id).also {
+                        save(job.copy(product=it, photoOnly=true, candidates=emptyList()))
+                    }
+                } else {
+                    if (!result.definitive || candidates.size != 1) {
+                        save(job.copy(stage=JobStage.CLARIFICATION, candidates=candidates, message="confirm_product"))
+                        return
+                    }
+                    candidates.single().also { save(job.copy(product=it, candidates=emptyList())) }
                 }
-                if (!result.definitive || candidates.size != 1) {
-                    save(job.copy(stage=JobStage.CLARIFICATION, candidates=candidates, message="confirm_product"))
-                    return
-                }
-                candidates.single().also { save(job.copy(product=it, candidates=emptyList())) }
             }
+            val claimContext = context.copy(photoOnly=job.photoOnly)
             save(job.copy(stage=JobStage.RESEARCHING, message=null))
             if (job.claims.isEmpty()) {
                 checkSession(job.model)
-                val claims = research.claims(product, job.input, job.model, context)
+                val claims = research.claims(product, job.input, job.model, claimContext)
                 if (claims.any { !it.valid() || it.productId != product.id })
                     throw ProviderFailure(FailureKind.INVALID_RESPONSE, "invalid_claim")
                 val selected = uniqueClaims(product, claims)
@@ -71,7 +79,10 @@ class Analyze(private val store: JobStore, private val sessions: SessionPort,
             val model = job.model
             val completed = job.resolvedFindings.keys
             val pending = job.claims.filterNot { it.id in completed }
-            val failure = researchPending(pending, { evaluate(it, model, context) { checkSession(model) } }) { finding ->
+            val failure = researchPending(pending, {
+                if (claimContext.photoOnly) evaluatePhotoOnly(it, clock())
+                else evaluate(it, model, claimContext) { checkSession(model) }
+            }) { finding ->
                 // The coordinator is the sole writer; completion order cannot change report order.
                 save(job.copy(findings=(job.findings.filterNot { it.claim.id == finding.claim.id } + finding).sortedBy { it.claim.id }))
             }

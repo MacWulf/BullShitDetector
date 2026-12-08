@@ -116,6 +116,10 @@ class Copy(private val hu:Boolean=false) {
         return "$step: $reason"
     }
     fun decision(reason:String):String? = when(reason) {
+        "photo_declared_data" -> t("This exact information appears on the photographed label. It was not independently verified.",
+            "Ez az adat olvasható a lefotózott címkén. Független ellenőrzés nem történt.")
+        "photo_no_independent_evidence" -> t("The photo shows the claim, but does not independently substantiate it.",
+            "Az állítás szerepel a fotón, de a kép önmagában nem támasztja alá.")
         "research_not_closed" -> t("The research did not reach a conclusion.", "A kutatás nem jutott következtetésre.")
         "insufficient_validated_evidence" -> t("Not enough verified evidence for a verdict.",
             "Nincs elég igazolt bizonyíték a minősítéshez.")

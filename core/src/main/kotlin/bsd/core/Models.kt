@@ -23,7 +23,7 @@ internal fun stableId(vararg values: String): String {
 @Serializable enum class Pillar { MISLEADING_TRUTH, PSEUDOSCIENCE, UNSUPPORTED_CLAIM }
 @Serializable data class Claim(val productId: String, val original: String, val interpretation: String?,
     val implicit: Boolean, val pillar: Pillar, val source: String, val capturedAt: Long,
-    val conditions: String, val canonical: String, val synonyms: List<String> = emptyList()) {
+    val conditions: String, val canonical: String, val synonyms: List<String> = emptyList(), val photoDeclaredData: Boolean = false) {
     val id: String get() = stableId(productId, canonical, implicit.toString(), conditions)
     fun valid() = productId.isNotBlank() && original.isNotBlank() && canonical.isNotBlank() &&
         source.isNotBlank() && capturedAt > 0 &&
@@ -93,7 +93,7 @@ internal fun stableId(vararg values: String): String {
     val stage: JobStage = JobStage.QUEUED, val product: Product? = null,
     val claims: List<Claim> = emptyList(), val findings: List<Finding> = emptyList(),
     val candidates: List<Product> = emptyList(), val message: String? = null, val schemaVersion: Int = 1,
-    val simulated: Boolean = false) {
+    val simulated: Boolean = false, val photoOnly: Boolean = false) {
     val flagged: Boolean get() = findings.any { it.flagged }
     val terminal: Boolean get() = stage in setOf(JobStage.COMPLETE, JobStage.CANCELLED, JobStage.NO_PRODUCT)
     // Versions before BSD-55 could stop at confirmation without presenting any candidate.

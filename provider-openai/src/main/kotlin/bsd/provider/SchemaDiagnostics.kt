@@ -75,7 +75,7 @@ internal fun reportSchema(stage: ResponseStage, problem: SchemaProblem) {
 
 /** Project objects only at contract-owned positions. Keep wrong shapes and known values for validation. */
 @OptIn(ExperimentalSerializationApi::class)
-internal fun projectResponse(root: JsonElement, schema: SerialDescriptor, stage: ResponseStage): Pair<JsonElement,Int> {
+internal fun projectResponse(root: JsonElement, schema: SerialDescriptor, stage: ResponseStage, photoOnly: Boolean = false): Pair<JsonElement,Int> {
     var dropped=0
     fun project(node: JsonElement, names: Set<String>, child: (String,JsonElement)->JsonElement): JsonElement {
         if(node !is JsonObject) return node
@@ -92,7 +92,7 @@ internal fun projectResponse(root: JsonElement, schema: SerialDescriptor, stage:
             project(node,indices.keys) { key,value ->
                 when {
                     desc === schema && stage==ResponseStage.EXTRACTION && key=="claims" ->
-                        rows(value) { project(it,claimFields) { _,v -> v } }
+                        rows(value) { project(it,if(photoOnly) photoClaimFields else claimFields) { _,v -> v } }
                     desc === schema && stage==ResponseStage.RESEARCH && key=="examined" ->
                         rows(value,::source)
                     desc === schema && stage==ResponseStage.RESEARCH && key=="evidence" ->
@@ -112,6 +112,7 @@ internal fun projectResponse(root: JsonElement, schema: SerialDescriptor, stage:
 }
 
 private val claimFields=setOf("original","source","interpretation","implicit","pillar","conditions","canonical","synonyms")
+private val photoClaimFields=claimFields + "photoDeclaredData"
 private val sourceFields=setOf("url","title","kind","excerpt")
 private val evidenceFields=setOf("source","direction","kind","independent","relevant","applicable","qualityAdequate",
     "conditions","uncertainty","reviewBy","revoked","metric","comparison")
