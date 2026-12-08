@@ -44,12 +44,24 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
     StatusBadge(c.jobStatus(j),tint)
 }
 
-@Composable internal fun JobCard(j:AnalysisJob,c:Copy,onClick:()->Unit) {
+@Composable internal fun JobCard(j:AnalysisJob,c:Copy,onDelete:(()->Unit)?=null,onClick:()->Unit) {
     OutlinedCard(onClick=onClick,modifier=Modifier.fillMaxWidth().testTag("job_"+j.id),
         colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),
         border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text(productTitle(j,c),style=MaterialTheme.typography.titleMedium)
+            if(onDelete==null) {
+                Text(productTitle(j,c),style=MaterialTheme.typography.titleMedium)
+            } else {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text(productTitle(j,c),modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                    IconButton(onClick=onDelete,modifier=Modifier.size(48.dp).testTag("delete_job_"+j.id)) {
+                        Icon(painterResource(R.drawable.ic_delete_report),
+                            contentDescription=c.t("Delete report","Jelentés törlése"),
+                            modifier=Modifier.size(22.dp),
+                            tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             ProductVerdictSummary(j,c)
             JobStatus(j,c)
             if(j.stage in setOf(JobStage.QUEUED,JobStage.IDENTIFYING,JobStage.RESEARCHING)) LinearProgressIndicator(Modifier.fillMaxWidth())

@@ -357,8 +357,7 @@ class MainActivity:ComponentActivity() {
                     Text(c.t("Saved reports reflect what was known at the time.","A mentett jelentések a készítéskori állapotot mutatják."))
                     if(jobs.isEmpty()) Text(c.t("No reports yet.","Még nincs jelentés."))
                     jobs.forEach { j ->
-                        JobCard(j,c){selected=j.id}
-                        TextButton(onClick={removeId=j.id;confirmDelete=true}){Text(c.t("Delete report","Jelentés törlése"))}
+                        JobCard(j,c,onDelete={removeId=j.id;confirmDelete=true}){selected=j.id}
                     }
                     if(jobs.isNotEmpty()) OutlinedButton(onClick={removeId=null;confirmDelete=true}){Text(c.t("Delete all","Összes törlése"))}
                 }

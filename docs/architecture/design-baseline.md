@@ -34,3 +34,7 @@ Intentional adaptations: one active product (no queue UI); Android system camera
 ## BSD-72
 
 Scan remains the entry screen and retains the common bottom navigation. The inline report reuses the saved job, counters, claim cards and source dialogs. Failed, cancelled and no-product jobs release the input actions. History remains a snapshot view. Settings provides a persisted English/Hungarian interface selection, default English independently of the OS, and a separate persisted language selection for new reports. Changing interface language does not regenerate or translate existing claim content.
+
+## BSD-73
+
+Place a distinct, visually small trash icon in each History card (48 dp target, localized accessible name). The card still opens its report. The trash button opens the existing confirmation dialog for that report; the separate Delete all action is unchanged.
