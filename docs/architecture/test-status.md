@@ -1,8 +1,24 @@
-# Test status — NOT RUN
-Owner requested implementation before testing. No build, unit, UI, device or live acceptance run is claimed.
-- BSD-29: PolicyTest canonical identity.
-- BSD-34/35/37/38/39: PolicyTest concentration, evidence, expiry, conflict, closure, URL syntax.
-- BSD-43/44: AlternativesTest fresh pricing and safety.
-- BSD-30/31/32/33/36/40/41/42: Android/authorized integration tests to complete.
-- BSD-25 and BSD-28: gates remain closed.
-Run Windows JDK 17, Android SDK 35, Gradle 8.9: gradle :core:test :provider-openai:compileKotlin :app:lintDebug :app:assembleDebug :app:testDebugUnitTest. For emulator install: adb install -r app/build/outputs/apk/debug/app-debug.apk; adb shell am start -n hu.macwulf.bullshitdetector.demo/bsd.app.MainActivity. This is debug synthetic mode only. No signed release or actual APK was produced. Build version/dependency compatibility is NOT RUN.
+# Android testing evidence
+
+This is development evidence, not release approval. A mock, skipped job, or owner smoke test does not substitute for the full [BSD-25 acceptance matrix](https://wolfprojects.atlassian.net/browse/BSD-25).
+
+## Verified on `76676b6`
+
+| Check | Result and scope |
+| --- | --- |
+| [GitHub Android CI](https://github.com/MacWulf/BullShitDetector/actions/runs/48089299971) | Demo build, core tests, lint, release compilation and hosted Android API 35 synthetic demo smoke passed. Token Sharing checks and Plan Flow smoke skipped on this ref. |
+| Local Android development checks | 66 JVM tests and 12 Android mock/fixture tests passed; Debug and Plan Preview assembled. |
+| [Physical Android phone, live gallery inputs](https://wolfprojects.atlassian.net/browse/BSD-31#comment-21449) | Photo-only fallback: 4/4 claims reviewed. Ambiguous product: confirmation followed by the normal web analysis, 6/6 reviewed. |
+| [Physical camera smoke](https://wolfprojects.atlassian.net/browse/BSD-31#comment-21451) | Owner reported successful capture and analysis. Boundary cases and full physical acceptance remain open. |
+
+## Current development checks
+
+- [BSD-74](https://wolfprojects.atlassian.net/browse/BSD-74): the consolidated same-repository private PR to main now has Token Sharing build/test/lint and exact Plan Preview APK smoke configured. The build checksum is checked after download and before smoke. This CI smoke is account-free and does not verify live access. Check the latest PR run for its actual outcome.
+- [BSD-31](https://wolfprojects.atlassian.net/browse/BSD-31): physical camera boundary cases and exact identification still need individual evidence. Keep live, fixture and skipped results separate.
+- Keep the [BSD-25](https://wolfprojects.atlassian.net/browse/BSD-25) and [BSD-28](https://wolfprojects.atlassian.net/browse/BSD-28) acceptance gates closed until all required evidence and review exist.
+
+Local synthetic check (JDK 17, Android SDK 35, Gradle 8.9):
+
+```sh
+gradle :core:test :app:lintDebug :app:assembleDebug :app:testDebugUnitTest
+```
