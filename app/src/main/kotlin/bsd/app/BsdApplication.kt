@@ -75,12 +75,15 @@ class Graph(val context: Context, val diagnostics: DeviceDiagnostics = DeviceDia
         return true
     }
     suspend fun cancel(j:AnalysisJob) {
-        val current=store.get(j.accountId,j.id) ?: return
-        if(!current.terminal) {
-            if(!store.replace(current,current.copy(stage=JobStage.CANCELLED))) return
+        // A worker can persist a finding between the read and the compare-and-set.
+        while(true) {
+            val current=store.get(j.accountId,j.id) ?: return
+            if(current.terminal) return
+            if(!store.replace(current,current.copy(stage=JobStage.CANCELLED))) continue
             work.cancelUniqueWork(workName(current))
             Diagnostics.record(DiagnosticEvent.CANCELLED)
             if(current.input.kind==InputKind.PHOTO) photos.delete(current.input.value)
+            return
         }
     }
     suspend fun delete(j:AnalysisJob) {

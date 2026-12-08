@@ -1,11 +1,10 @@
 package bsd.app.ui
 
 import bsd.core.*
-import java.util.Locale
 
 enum class ReportCompletion { READY, PARTIAL, NO_CLAIMS }
 
-class Copy(private val hu:Boolean=Locale.getDefault().language=="hu") {
+class Copy(private val hu:Boolean=false) {
     fun t(en:String, magyar:String)=if(hu) magyar else en
     private val positiveIcon = "✅"
     private val otherIcon = "💩"

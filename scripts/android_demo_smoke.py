@@ -104,11 +104,10 @@ def main():
         print("PASS install, launch, visible synthetic disclosure", flush=True)
         wait_nodes("designed home", lambda ns: has(ns, "What does the product promise?") and has(ns, "Photograph a product"))
         for i, (kind, value) in enumerate((("Name", "Fixture%scereal"), ("URL", "https://example.org/fixture-product")), start=1):
-            if i > 1:
-                tap("Back")
             submit(value, kind)
-            wait_nodes(kind + " report", lambda ns: has(ns, "Report ready") and has(ns, "3 of 3 claims reviewed") and has(ns, "Claims"))
-            print(f"PASS {kind} input opens report directly, 3/3 findings", flush=True)
+            scroll_find(kind + " inline report", lambda n: n.get("text") == "Report ready", direction="down")
+            wait_nodes(kind + " report", lambda ns: has(ns, "Report ready") and has(ns, "3 of 3 claims reviewed") and has(ns, "Scan"))
+            print(f"PASS {kind} input shows inline report on Scan, 3/3 findings", flush=True)
             if i == 1:
                 # Each inspected claim uses one of the two icons, with an explicit reason.
                 tap("50% more protein", scroll="down")
@@ -118,8 +117,7 @@ def main():
                 adb("shell", "input", "keyevent", "4")
                 wait_nodes("back to claim", lambda ns: any(n.get("text") == "Claim details" for n in ns) and (has(ns, "Explanation") or has(ns, "Synthetic independent fixture")))
                 adb("shell", "input", "keyevent", "4")
-                scroll_find("top of the report", lambda n: n.get("text") == "Report ready", direction="up")
-                scroll_find("report back button", lambda n: n.get("text") == "Back", direction="up")
+                scroll_find("Scan input restored", lambda n: n.get("text") == "Name or product link", direction="up")
                 print("PASS claim and separate source detail, synthetic URL suppressed", flush=True)
         adb("shell", "am", "force-stop", PACKAGE)
         start()

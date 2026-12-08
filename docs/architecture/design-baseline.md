@@ -6,7 +6,7 @@ Approved basis: [BullShitDetector UI/UX v1](../design/BullShitDetector-UI-UX-v1.
 | --- | --- |
 | Product check home | Light palette, hero, primary camera action, manual name/link action and recent/active check. |
 | Photo review | System capture/picker, bounded local preview, explicit use/retake/manual fallback. No simulated system camera frame. |
-| Identification and progressive result | The newly created job opens directly, shows determinate finding counts alongside indeterminate progress, reuses existing confirmation/retry/cancel. |
+| Identification and progressive result | The newly created job renders inline under Your checks on Scan. Active analysis replaces its input actions with Cancel; stopped states restore inputs and retain the result below. |
 | Claims and evidence | Compact claim cards with textual verdicts; separate accessible Material dialogs for claim and then source details, applicability, conditions and uncertainty. Fixture links are not displayed as real citations. |
 | Saved results | Explicit saved snapshot and a check-again action that starts with editable prefilled input; no automatic reuse of old evidence. |
 | Account | Existing access state and settings remain; debug fixture state is disclosed at entry and in results. |
@@ -30,3 +30,7 @@ Intentional adaptations: one active product (no queue UI); Android system camera
 - BSD-57: product cards and report headers show the distinct counts of the visible claim badges, not a standalone product verdict. Single results use the bare emoji; empty categories are omitted. An unresolved evaluated finding counts as 💩; a claim without a finding does not count. Partial report remains a separate status.
 
 - BSD-58 supersedes the earlier null-result icon rule. Closed claims display a supported badge or the most specific substantiated concern. Technical or unfinished results have no verdict icon and can be retried without repeating saved verdicts. The webshop checkout is out of scope.
+
+## BSD-72
+
+Scan remains the entry screen and retains the common bottom navigation. The inline report reuses the saved job, counters, claim cards and source dialogs. Failed, cancelled and no-product jobs release the input actions. History remains a snapshot view. Settings provides a persisted English/Hungarian interface selection, default English independently of the OS, and a separate persisted language selection for new reports. Changing interface language does not regenerate or translate existing claim content.

@@ -57,7 +57,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         }
     }
 }
-@Composable internal fun Report(j:AnalysisJob,c:Copy,graph:Graph,fromHistory:Boolean,retryAvailable:Boolean,onRecheck:(()->Unit)?,onNewAnalysis:(()->Unit)?=null) {
+@Composable internal fun Report(j:AnalysisJob,c:Copy,graph:Graph,fromHistory:Boolean,retryAvailable:Boolean,onRecheck:(()->Unit)?,onNewAnalysis:(()->Unit)?=null,showCancel:Boolean=true) {
     val scope=rememberCoroutineScope()
     var retryBusy by remember(j.id) { mutableStateOf(false) }
     var retryRejected by remember(j.id) { mutableStateOf(false) }
@@ -106,7 +106,7 @@ private fun productTitle(j:AnalysisJob,c:Copy):String = j.product?.let { p ->
         else if(retryRejected) Text(c.t("Could not resume. Check the current analysis status.",
             "Nem indult újra. Ellenőrizd a vizsgálat állapotát."))
     }
-    if(j.stage.occupiesAnalysisSlot) OutlinedButton(onClick={scope.launch {graph.cancel(j)}}){
+    if(showCancel && j.stage.occupiesAnalysisSlot) OutlinedButton(onClick={scope.launch {graph.cancel(j)}}){
         Text(c.t("Cancel analysis","Vizsgálat megszakítása"))
     }
     if (j.stage==JobStage.NO_PRODUCT) {

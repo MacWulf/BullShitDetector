@@ -56,7 +56,8 @@ class MainActivity:ComponentActivity() {
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun BsdScreen(graph:Graph) {
-    val c=Copy()
+    var uiLanguage by rememberSaveable { mutableStateOf(graph.settings.getString("ui_language","en") ?: "en") }
+    val c=Copy(uiLanguage=="hu")
     val scope=rememberCoroutineScope()
     val screenLifecycle=LocalLifecycleOwner.current.lifecycle
     var session by remember { mutableStateOf<Session?>(null) }
@@ -104,6 +105,13 @@ class MainActivity:ComponentActivity() {
     var confirmDelete by remember { mutableStateOf(false) }
     var removeId by remember { mutableStateOf<String?>(null) }
     val active=jobs.firstOrNull { it.stage.occupiesAnalysisSlot }
+    var scanId by rememberSaveable { mutableStateOf<String?>(null) }
+    var startingId by remember { mutableStateOf<String?>(null) }
+    val scanJob=active ?: jobs.firstOrNull { it.id==scanId } ?: jobs.firstOrNull()
+    LaunchedEffect(active?.id, startingId, jobs) {
+        if(active!=null) scanId=active.id
+        if(jobs.any { it.id==startingId }) startingId=null
+    }
     val detail=jobs.firstOrNull { it.id==selected }
     val authLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         scope.launch {
@@ -147,7 +155,7 @@ class MainActivity:ComponentActivity() {
         }.onFailure { Diagnostics.record(DiagnosticEvent.CAMERA_FAILED); notice=c.t("Camera unavailable","A kamera nem elérhető") }
     }
     fun start() {
-        if(submitting) return
+        if(submitting || startingId!=null) return
         val kind=InputKind.valueOf(inputKind)
         val input=ProductInput(kind,if(kind==InputKind.PHOTO) photo.orEmpty() else name.trim())
         if(!InputPolicy.valid(input)) {
@@ -162,7 +170,8 @@ class MainActivity:ComponentActivity() {
                 val id=graph.start(input,chosen,language)
                 if(id!=null) {
                     photo=null; inputKind=InputKind.NAME.name; name=""; manual=false
-                    selected=id; tab=0; notice=""
+                    scanId=id; startingId=id.takeUnless { target -> jobs.any { it.id==target } }
+                    selected=null; tab=0; notice=""
                 } else notice=c.t("Check input, access and active analysis.","Ellenőrizd a bemenetet, jogosultságot és az aktív vizsgálatot.")
             } catch(e:CancellationException) { throw e }
               catch(e:ProviderFailure) { Diagnostics.failure(e.kind,e.message); notice=c.sessionProblem(e.kind) }
@@ -222,7 +231,8 @@ class MainActivity:ComponentActivity() {
             }
             when(tab) {
                 0 -> {
-                    val canInput=active==null && session!=null && !submitting
+                    val starting=submitting || startingId!=null
+                    val canInput=active==null && session!=null && !starting
                     if(session==null) {
                         SectionCard {
                             Text(c.t("Connect ChatGPT","ChatGPT csatlakoztatása"),style=MaterialTheme.typography.headlineSmall)
@@ -267,7 +277,7 @@ class MainActivity:ComponentActivity() {
                                 Text(if(BuildConfig.PLAN_PREVIEW) "Continue with ChatGPT" else c.t("Sign in","Bejelentkezés"))
                             }
                         }
-                    } else if(photo!=null) {
+                    } else if(photo!=null && active==null) {
                         val id=photo.orEmpty()
                         var preview by remember(id) {
                             mutableStateOf<Pair<Boolean,androidx.compose.ui.graphics.ImageBitmap?>>(false to null)
@@ -296,7 +306,7 @@ class MainActivity:ComponentActivity() {
                             Text(c.t("Retake photo","Új fotó"))
                         }
                         TextButton(onClick={discardPhoto();manual=true}) { Text(c.t("Use name or link instead","Inkább név vagy link")) }
-                    } else if(manual) {
+                    } else if(manual && active==null) {
                         TextButton(onClick={manual=false;notice=""}) { Text(c.t("Back","Vissza")) }
                         Text(c.t("Find a product","Termék keresése"),style=MaterialTheme.typography.headlineMedium)
                         Text(c.t("Include the brand, size or variant if you know it.","Ha tudod, add meg a márkát, a kiszerelést vagy a változatot."))
@@ -315,19 +325,31 @@ class MainActivity:ComponentActivity() {
                             Text(c.t("Photograph the label or enter the product name or link.",
                                 "Fotózd le a címkét, vagy add meg a termék nevét, linkjét."))
                         }
-                        Button(onClick=::takePhoto,enabled=canInput,modifier=Modifier.fillMaxWidth().testTag("camera")) {
-                            Text(c.t("Photograph a product","Termék fotózása"))
-                        }
-                        FilledTonalButton(onClick={manual=true;notice=""},enabled=canInput,modifier=Modifier.fillMaxWidth().testTag("manual_input")) {
-                            Text(c.t("Name or product link","Név vagy terméklink"))
-                        }
-                        TextButton(onClick={gallery.launch("image/*")},enabled=canInput) { Text(c.t("Choose a photo","Fotó kiválasztása")) }
-                        Text(c.t("Your checks","Vizsgálataid"),style=MaterialTheme.typography.titleLarge)
-                        if(jobs.isEmpty()) Text(c.t("No checks yet.","Még nincs vizsgálat."))
                         if(active!=null) {
-                            JobCard(active,c){selected=active.id}
-                            Text(c.t("One active analysis at a time.","Egyszerre egy vizsgálat futhat."))
-                        } else jobs.firstOrNull()?.let { latest -> JobCard(latest,c){tab=1;selected=latest.id} }
+                            OutlinedButton(onClick={scope.launch{graph.cancel(active)}},
+                                modifier=Modifier.fillMaxWidth().testTag("cancel_scan")) {
+                                Text(c.t("Cancel","Megszakítás"))
+                            }
+                        } else {
+                            Button(onClick=::takePhoto,enabled=canInput,modifier=Modifier.fillMaxWidth().testTag("camera")) {
+                                Text(c.t("Photograph a product","Termék fotózása"))
+                            }
+                            FilledTonalButton(onClick={manual=true;notice=""},enabled=canInput,modifier=Modifier.fillMaxWidth().testTag("manual_input")) {
+                                Text(c.t("Name or product link","Név vagy terméklink"))
+                            }
+                            TextButton(onClick={gallery.launch("image/*")},enabled=canInput,modifier=Modifier.testTag("gallery")) {
+                                Text(c.t("Choose a photo","Fotó kiválasztása"))
+                            }
+                        }
+                        Text(c.t("Your checks","Vizsgálataid"),style=MaterialTheme.typography.titleLarge,
+                            modifier=Modifier.testTag("scan_checks"))
+                        when {
+                            active==null && startingId!=null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            scanJob==null -> Text(c.t("No checks yet.","Még nincs vizsgálat."))
+                            else -> key(scanJob.id) {
+                                Report(scanJob,c,graph,fromHistory=false,retryAvailable=canInput,onRecheck=null,showCancel=false)
+                            }
+                        }
                     }
                 }
                 1 -> {
@@ -342,10 +364,19 @@ class MainActivity:ComponentActivity() {
                 }
                 2 -> {
                     Text(c.t("Settings","Beállítások"),style=MaterialTheme.typography.headlineMedium)
-                    Text(c.t("Report language (new analysis)","Jelentés nyelve (új vizsgálat)"))
+                    Text(c.t("Interface language","Felület nyelve"),modifier=Modifier.testTag("ui_language"))
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         listOf("en" to "English","hu" to "Magyar").forEach { (code,label)->
-                            FilterChip(language==code,{language=code;graph.settings.edit().putString("language",code).apply()},label={Text(label)})
+                            FilterChip(uiLanguage==code,{
+                                uiLanguage=code; graph.settings.edit().putString("ui_language",code).apply()
+                                notice=""; diagnosticNotice=""
+                            },modifier=Modifier.testTag("ui_language_"+code),label={Text(label)})
+                        }
+                    }
+                    Text(c.t("Report language (new analysis)","Jelentés nyelve (új vizsgálat)"),modifier=Modifier.testTag("report_language"))
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        listOf("en" to "English","hu" to "Magyar").forEach { (code,label)->
+                            FilterChip(language==code,{language=code;graph.settings.edit().putString("language",code).apply()},modifier=Modifier.testTag("report_language_"+code),label={Text(label)})
                         }
                     }
                     Text(c.t("Model","Modell"))
@@ -355,7 +386,7 @@ class MainActivity:ComponentActivity() {
                     }
                     Text(c.t("Reports stay on this device. Live analysis sends product inputs and photos to OpenAI.",
                         "A jelentések helyben maradnak. Az éles elemzés a termékadatokat és fotókat az OpenAI-nak továbbítja."))
-                    if(account!=null) OutlinedButton(onClick={scope.launch {discardPhoto();graph.signOut(account);modelTranscript=false;session=null;selected=null}}){
+                    if(account!=null) OutlinedButton(onClick={scope.launch {discardPhoto();graph.signOut(account);modelTranscript=false;session=null;selected=null;scanId=null;startingId=null}}){
                         Text(c.t("Sign out","Kijelentkezés"))
                     }
                     if (BuildConfig.PLAN_PREVIEW) Text(c.t(
