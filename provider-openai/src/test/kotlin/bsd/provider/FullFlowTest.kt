@@ -333,7 +333,7 @@ private suspend fun runEvidenceCase(
     val researchInstructions=instructions.substringAfter('\n').substringBefore("\nIn the final answer,")
     val digest=java.security.MessageDigest.getInstance("SHA-256")
         .digest(researchInstructions.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
-    check(digest=="a928445b75ba41d6b93250f4ad67a6a200fceea8868eb882632621995075d7de")
+    check(digest=="7acc77f4858d22111e590b22c2c4b7455ca81603eb2ebe21e007b9ab86c702dc")
     check(f.webFlags==listOf(true) && result.research.assessment==ClaimAssessment.NO_EVIDENCE)
 }
 @Test fun wrappedTimeoutAfterFirstClaimPausesAndResumesSameJob() = runBlocking {
