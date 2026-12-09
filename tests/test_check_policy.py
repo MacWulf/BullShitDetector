@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from scripts.check_policy import CHECKS, FIELDS, validate
+from scripts.check_policy import CHECKS, FIELDS, OWNER_SCOPE, PRODUCT_ACCEPTANCE, REPO, validate
 
 
 class PolicyTests(unittest.TestCase):
@@ -67,6 +67,75 @@ class PolicyTests(unittest.TestCase):
         self.fields["License"] = "[fill in]"
         self.write_record()
         self.assertTrue(self.errors())
+
+
+class SnapshotPolicyTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "docs" / "reuse" / "BSD-1.md"
+        self.path.parent.mkdir(parents=True)
+        self.record = dict.fromkeys(FIELDS, "documented value")
+        self.record.update(Ticket="BSD-1", Decision="NO-GO", Approval="Historical audit")
+        self.path.write_text("\n".join(f"{key}: {value}" for key, value in self.record.items()), encoding="utf-8")
+        self.body = (
+            "Jira: https://wolfprojects.atlassian.net/browse/BSD-1\n"
+            "Reuse record: docs/reuse/BSD-1.md\n"
+            f"Owner scope: {OWNER_SCOPE}\n"
+            f"Product acceptance: {PRODUCT_ACCEPTANCE}\n"
+            + "\n".join("- [ ] " + check for check in CHECKS)
+        )
+        self.event = {"number": 3, "repository": {"full_name": REPO}, "pull_request": {
+            "number": 3, "head": {"ref": "develop/bsd-phase-1", "repo": {"full_name": REPO}},
+            "base": {"ref": "main", "repo": {"full_name": REPO}},
+        }}
+
+    def errors(self, body=None, event=True):
+        return validate("BSD-1 snapshot", self.body if body is None else body, self.root,
+                        event=self.event if event is True else event)
+
+    def test_owner_approved_snapshot_does_not_claim_acceptance(self):
+        self.assertEqual(self.errors(), [])
+
+    def test_pr_text_alone_cannot_opt_in(self):
+        self.assertTrue(any("NO-GO" in error for error in self.errors(event=None)))
+
+    def test_other_pr_cannot_opt_in(self):
+        self.event["number"] = self.event["pull_request"]["number"] = 4
+        self.assertTrue(any("NO-GO" in error for error in self.errors()))
+
+    def test_other_branch_cannot_opt_in(self):
+        self.event["pull_request"]["head"]["ref"] = "develop/something-else"
+        self.assertTrue(any("NO-GO" in error for error in self.errors()))
+
+    def test_other_target_cannot_opt_in(self):
+        self.event["pull_request"]["base"]["ref"] = "release"
+        self.assertTrue(any("NO-GO" in error for error in self.errors()))
+
+    def test_fork_with_same_branch_cannot_opt_in(self):
+        self.event["pull_request"]["head"]["repo"]["full_name"] = "fork/BullShitDetector"
+        self.assertTrue(any("NO-GO" in error for error in self.errors()))
+
+    def test_copied_workflow_cannot_opt_in(self):
+        self.event["repository"]["full_name"] = "other/BullShitDetector"
+        self.assertTrue(any("NO-GO" in error for error in self.errors()))
+
+    def test_bad_owner_scope_is_rejected(self):
+        self.assertTrue(any("Owner scope" in error for error in self.errors(
+            body=self.body.replace(OWNER_SCOPE, PRODUCT_ACCEPTANCE))))
+
+    def test_duplicate_owner_scope_is_rejected(self):
+        self.assertTrue(any("Owner scope" in error for error in self.errors(
+            body=self.body + f"\nOwner scope: {OWNER_SCOPE}")))
+
+    def test_product_acceptance_link_is_required(self):
+        self.assertTrue(any("Product acceptance" in error for error in self.errors(
+            body=self.body.replace(f"Product acceptance: {PRODUCT_ACCEPTANCE}", ""))))
+
+    def test_historical_audit_still_has_required_fields(self):
+        self.path.write_text("Ticket: BSD-1\nDecision: NO-GO", encoding="utf-8")
+        self.assertTrue(any("Sources" in error for error in self.errors()))
 
 
 if __name__ == "__main__":
