@@ -119,6 +119,13 @@ class AnalysisWorker(context:Context,params:WorkerParameters):CoroutineWorker(co
         } catch (e: Exception) {
             Diagnostics.exception(3,e)
             Diagnostics.record(DiagnosticEvent.WORK_FAILED)
+            try {
+                graph.store.stopFailedWorker(account,id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (stopFailure: Exception) {
+                Diagnostics.exception(3,stopFailure)
+            }
             Result.failure()
         }
     }

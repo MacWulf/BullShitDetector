@@ -115,7 +115,7 @@ class DeviceDiagnostics(private val context: Context) {
             "closureOrder=${bsd.core.Closure.entries.joinToString(",")}\n" +
             "DECISION_PATH: a=path code, b=final verdict, c=conflict. OBSERVATION_OUTCOME: a=proposed, b=validated, c=contextual.\n" +
             "decisionPaths=${bsd.core.decisionTracePaths.mapIndexed { i,v -> "${i+1}:$v" }.joinToString(",")}\n" +
-            "SAFE_EXCEPTION: a=component (1 analysis, 2 startup, 3 worker), b=family (0 other,1 timeout,2 DNS,3 TLS,4 IO,5 security,6 argument,7 state,8 null,9 memory).\n" +
+            "SAFE_EXCEPTION: a=component (1 analysis, 2 startup, 3 worker, 4 saved report), b=family (0 other,1 timeout,2 DNS,3 TLS,4 IO,5 security,6 argument,7 state,8 null,9 memory).\n" +
             "stageCodes=${JobStage.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
             "inputCodes=${InputKind.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +
             "categoryCodes=${ClaimAssessment.entries.mapIndexed { i,v -> "${i+1}:${v.name}" }.joinToString(",")}\n" +

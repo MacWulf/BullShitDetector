@@ -15,10 +15,8 @@ data class JobRow(val account: String, val id: String, val stage: String, val cr
 interface Jobs {
     @Query("SELECT * FROM jobs WHERE account = :account ORDER BY created DESC, id") fun watch(account: String): Flow<List<JobRow>>
     @Query("SELECT * FROM jobs WHERE account = :account AND id = :id") suspend fun get(account: String, id: String): JobRow?
-    @Query("SELECT EXISTS(SELECT 1 FROM jobs WHERE account = :account AND stage IN (:stages))")
-    suspend fun hasActive(account: String, stages: List<String>): Boolean
-    @Query("SELECT * FROM jobs WHERE account = :account AND stage = 'CLARIFICATION'")
-    suspend fun clarificationRows(account: String): List<JobRow>
+    @Query("SELECT * FROM jobs WHERE account = :account AND stage IN (:stages)")
+    suspend fun slotRows(account: String, stages: List<String>): List<JobRow>
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insert(row: JobRow)
     @Query("UPDATE jobs SET stage=:stage,payload=:newPayload WHERE account=:account AND id=:id AND payload=:oldPayload")
     suspend fun cas(account: String,id: String,stage: String,oldPayload: String,newPayload: String): Int
@@ -42,12 +40,21 @@ private val codec = Json { encodeDefaults = true; ignoreUnknownKeys = false }
 class RoomJobStore(private val db: BsdDatabase) : JobStore {
     private val dao = db.jobs()
     private fun row(j: AnalysisJob) = JobRow(j.accountId,j.id,j.stage.name,j.createdAt,codec.encodeToString(j))
-    private fun decode(r: JobRow): AnalysisJob = codec.decodeFromString<AnalysisJob>(r.payload).normalizeStoppedIdentification()
+    private fun decode(r: JobRow): AnalysisJob = try {
+        codec.decodeFromString<AnalysisJob>(r.payload).also {
+            require(it.id == r.id && it.accountId == r.account && it.stage.name == r.stage)
+        }.normalizeStoppedIdentification()
+    } catch (e: IllegalArgumentException) {
+        // Keep the original payload for a compatible app version, but isolate this record.
+        Diagnostics.exception(4,e)
+        AnalysisJob(r.id,r.account,ProductInput(InputKind.NAME,""),"","en",r.created,
+            stage=JobStage.FAILED,message=AnalysisJob.UNREADABLE_REPORT)
+    }
     // Called only inside admission transactions. Empty legacy clarification cannot hold the slot,
     // but actual work and a clarification with actionable candidates still block another start.
     private suspend fun hasActive(account: String): Boolean =
-        dao.hasActive(account, JobStage.workerNames) ||
-            dao.clarificationRows(account).any { decode(it).stage.occupiesAnalysisSlot }
+        dao.slotRows(account, JobStage.workerNames + JobStage.CLARIFICATION.name)
+            .any { decode(it).stage.occupiesAnalysisSlot }
     override fun observe(account: String) = dao.watch(account).map { rows -> rows.map(::decode) }
     override suspend fun get(account: String,id: String) = dao.get(account,id)?.let(::decode)
     override suspend fun createIfIdle(job: AnalysisJob): Boolean = db.withTransaction {
@@ -55,6 +62,7 @@ class RoomJobStore(private val db: BsdDatabase) : JobStore {
     }
     override suspend fun replace(expected: AnalysisJob,next: AnalysisJob): Boolean {
         require(expected.id == next.id && expected.accountId == next.accountId)
+        if (expected.isUnreadableReport) return false
         if (expected.terminal && expected != next && expected.retryRequest() != next) return false
         suspend fun swap(): Boolean {
             // Compare the decoded state, then use the exact raw payload for CAS (pre-upgrade JSON
@@ -69,6 +77,12 @@ class RoomJobStore(private val db: BsdDatabase) : JobStore {
         } else swap()
     }
     override suspend fun delete(account: String,id: String) = dao.delete(account,id)
+
+    suspend fun stopFailedWorker(account: String,id: String) = db.withTransaction {
+        val job=get(account,id) ?: return@withTransaction
+        if (job.stage.runsWorker) replace(job,job.copy(stage=JobStage.FAILED,message="unexpected_error"))
+        Unit
+    }
     override suspend fun deleteAll(account: String) = dao.deleteAll(account)
 }
 class LocalKnowledge(private val dao: KnowledgeDao, private val account: String): KnowledgePort {

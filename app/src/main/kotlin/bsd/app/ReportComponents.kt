@@ -30,7 +30,11 @@ private fun productTitle(j:AnalysisJob,c:Copy):String =
     val name=p.name.trim()
     val brand=p.brand.trim().takeUnless { name.equals(it,true) || name.startsWith("$it ",true) }
     listOfNotNull(brand,name,p.variant.trim()).filter { it.isNotBlank() }.joinToString(" ")
-} ?: if(j.input.kind==InputKind.PHOTO) c.t("Photo","Fotó") else j.input.value
+} ?: when {
+    j.isUnreadableReport -> c.t("Unreadable report","Nem olvasható jelentés")
+    j.input.kind==InputKind.PHOTO -> c.t("Photo","Fotó")
+    else -> j.input.value
+}
 
 @Composable private fun ProductVerdictSummary(j: AnalysisJob, c: Copy) {
     val summary = remember(j.findings) { c.verdictSummary(j.findings) } ?: return

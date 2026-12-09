@@ -134,6 +134,52 @@ class StoppedAnalysisStoreTest {
         Unit
     }
 
+    @Test fun unreadableRowsAreIsolatedRetainedAndDeletable() = runBlocking {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val db=Room.inMemoryDatabaseBuilder(ctx,BsdDatabase::class.java).build()
+        try {
+            val store=RoomJobStore(db)
+            val corrupt=JobRow("fixture","broken",JobStage.QUEUED.name,2,"{")
+            val future=JobRow("fixture","future",JobStage.CLARIFICATION.name,3,
+                Json.encodeToString(job("future",JobStage.CLARIFICATION)).replace("CLARIFICATION","FUTURE_STAGE"))
+            db.jobs().insert(corrupt)
+            db.jobs().insert(future)
+            val history=store.observe("fixture").first()
+            check(history.size==2 && history.all { it.isUnreadableReport && it.terminal && !it.canRetry })
+            check(history.none { it.stage.occupiesAnalysisSlot || it.stage.runsWorker })
+            check(store.createIfIdle(job("new")))
+            check(!store.createIfIdle(job("second")))
+            check(store.observe("fixture").first().size==3)
+            check(db.jobs().get("fixture","broken")==corrupt)
+            check(db.jobs().get("fixture","future")==future)
+            store.delete("fixture","broken")
+            check(store.get("fixture","broken")==null)
+        } finally { db.close() }
+        Unit
+    }
+
+    @Test fun failedWorkerStopsOnlyItsRunnableJobAndKeepsFindings() = runBlocking {
+        withStore { store ->
+            val claim=Claim("product","Claim",null,false,Pillar.UNSUPPORTED_CLAIM,"fixture",1,"scope","claim")
+            val finding=Finding(claim,null,Research(emptyList(),emptyList(),Closure.OPEN,"",""),"saved",2,
+                decisionReason="research_response_inconclusive")
+            val old=job("interrupted",JobStage.RESEARCHING).copy(claims=listOf(claim),findings=listOf(finding))
+            check(store.createIfIdle(old))
+            store.stopFailedWorker("other",old.id)
+            check(store.get(old.accountId,old.id)==old)
+            store.stopFailedWorker(old.accountId,old.id)
+            val stopped=requireNotNull(store.get(old.accountId,old.id))
+            check(stopped.stage==JobStage.FAILED && stopped.canRetry && stopped.findings==old.findings)
+            check(store.createIfIdle(job("new")))
+            check(!store.replace(stopped,requireNotNull(stopped.retryRequest())))
+            val cancelled=job("cancelled",JobStage.CANCELLED,account="other")
+            check(store.createIfIdle(cancelled))
+            store.stopFailedWorker(cancelled.accountId,cancelled.id)
+            check(store.get(cancelled.accountId,cancelled.id)==cancelled)
+        }
+        Unit
+    }
+
     private suspend fun withStore(run: suspend (RoomJobStore) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, BsdDatabase::class.java).build()

@@ -95,7 +95,8 @@ internal fun stableId(vararg values: String): String {
     val candidates: List<Product> = emptyList(), val message: String? = null, val schemaVersion: Int = 1,
     val simulated: Boolean = false, val photoOnly: Boolean = false) {
     val flagged: Boolean get() = findings.any { it.flagged }
-    val terminal: Boolean get() = stage in setOf(JobStage.COMPLETE, JobStage.CANCELLED, JobStage.NO_PRODUCT)
+    val isUnreadableReport: Boolean get() = stage == JobStage.FAILED && message == UNREADABLE_REPORT
+    val terminal: Boolean get() = isUnreadableReport || stage in setOf(JobStage.COMPLETE, JobStage.CANCELLED, JobStage.NO_PRODUCT)
     // Versions before BSD-55 could stop at confirmation without presenting any candidate.
     fun normalizeStoppedIdentification(): AnalysisJob =
         if (stage == JobStage.CLARIFICATION && candidates.isEmpty())
@@ -106,8 +107,9 @@ internal fun stableId(vararg values: String): String {
         val completed = resolvedFindings.keys
         return claims.any { it.id !in completed }
     }
-    val canRetry: Boolean get() = stage.canRetry || (stage == JobStage.COMPLETE && hasUnfinishedClaims)
+    val canRetry: Boolean get() = !isUnreadableReport && (stage.canRetry || (stage == JobStage.COMPLETE && hasUnfinishedClaims))
     fun retryRequest(): AnalysisJob? = takeIf { canRetry }?.copy(stage=JobStage.QUEUED,message=null)
+    companion object { const val UNREADABLE_REPORT = "stored_report_unreadable" }
 }
 
 @Serializable data class ComparisonFacts(val productAmount: String,val productBasis: String,val referenceAmount: String,

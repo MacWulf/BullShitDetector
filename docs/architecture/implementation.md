@@ -20,5 +20,7 @@ Identification and claim extraction are ordered. The core filters deterministic 
 ## Stopped analyses (BSD-55)
 Network, access, quota and invalid-response stops save partial results and release the account slot. Queued/identifying/researching and product confirmation still reserve it. There is no automatic retry after a stop; stale workers reject non-runnable stages. Retry reclaims the slot transactionally using the same Room gate as new admission and resumes only missing work. No schema migration: previously stopped reports become non-blocking on upgrade.
 
+If the current version cannot decode a saved report, the original bytes are retained and only that report appears as an unreadable, deletable history item; it is not runnable and cannot hold the slot. An unexpected worker exception transitions a still-runnable report to FAILED without discarding its checkpoint (BSD-55).
+
 ## Claim findings and technical retries (BSD-58)
 A partial snapshot still has a COMPLETE stage for persistence. Only unfinished claim IDs are eligible for explicit retry through the same single-slot Room transaction. The new JSON observations list defaults empty on old snapshots; the store compares decoded state and atomically swaps the serialized payload against the original raw payload. The v2 evidence rule does not automatically certify old cached evidence under new rules.

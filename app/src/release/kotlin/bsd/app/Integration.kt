@@ -11,13 +11,10 @@ internal class BuildProviders(context:Context,photos:PhotoStore) {
     private val oauth=if(canSignIn) NativeOAuth(context) else null
     private val transport=oauth?.let { SdkTransport(it,photos::dataUrl) }
     val sessions:SessionPort=if(oauth!=null && transport!=null) object:SessionPort {
-        override suspend fun current():Session? {
-            val credentials=oauth.fresh() ?: return null
-            return try {
-                val grant=transport.grant(credentials.accountId) ?: return null
-                Session(grant.accountId,true,grant.models)
-            } catch(e:kotlinx.coroutines.CancellationException){throw e}
-              catch(_:ProviderFailure){null}
+        override suspend fun current():Session? = resolvePlanSession {
+            val credentials=oauth.fresh() ?: return@resolvePlanSession null
+            val grant=transport.grant(credentials.accountId) ?: return@resolvePlanSession null
+            Session(grant.accountId,true,grant.models)
         }
         override suspend fun signOut(){oauth.signOut()}
     } else LockedSession

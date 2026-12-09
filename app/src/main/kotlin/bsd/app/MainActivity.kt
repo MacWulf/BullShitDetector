@@ -63,14 +63,17 @@ class MainActivity:ComponentActivity() {
     var session by remember { mutableStateOf<Session?>(null) }
     var accessIssue by remember { mutableStateOf<FailureKind?>(null) }
     var accessAttempt by remember { mutableIntStateOf(0) }
+    var checkingAccess by remember { mutableStateOf(true) }
     LaunchedEffect(accessAttempt) {
-        accessIssue=null
+        checkingAccess=true
         try {
             session=withContext(Dispatchers.IO) { graph.sessions.current() }
+            accessIssue=null
             if (session==null) Diagnostics.record(DiagnosticEvent.SESSION_MISSING)
         } catch (e: CancellationException) { throw e }
           catch (e: ProviderFailure) { accessIssue=e.kind; Diagnostics.failure(e.kind,e.message) }
           catch (_: Exception) { Diagnostics.record(DiagnosticEvent.STARTUP_FAILED) }
+          finally { checkingAccess=false }
     }
     val account=session?.accountId
     val jobFlow=remember(account) { if(account==null) flowOf(emptyList<AnalysisJob>()) else graph.store.observe(account) }
@@ -115,10 +118,16 @@ class MainActivity:ComponentActivity() {
     val detail=jobs.firstOrNull { it.id==selected }
     val authLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         scope.launch {
-            try { graph.completeSignIn(result.data); session=graph.sessions.current()
+            try { graph.completeSignIn(result.data); session=graph.sessions.current(); accessIssue=null
                 Diagnostics.record(if(session==null) DiagnosticEvent.SIGN_IN_FAILED else DiagnosticEvent.SIGN_IN_OK)
                 if(session==null) notice=c.t("Plan access not granted.","Az előfizetéshez tartozó hozzáférés nincs engedélyezve.")
+                else notice=""
             } catch(e:CancellationException){throw e}
+              catch(e:ProviderFailure){
+                accessIssue=e.kind; Diagnostics.failure(e.kind,e.message)
+                if(e.kind==FailureKind.AUTH) session=null
+                notice=if(session==null) "" else c.sessionProblem(e.kind)
+            }
               catch(_:Exception){
                 Diagnostics.record(DiagnosticEvent.SIGN_IN_FAILED)
                 notice=c.t("Sign-in failed.","A bejelentkezés sikertelen.")
@@ -235,17 +244,22 @@ class MainActivity:ComponentActivity() {
                     val canInput=active==null && session!=null && !starting
                     if(session==null) {
                         SectionCard {
-                            Text(c.t("Connect ChatGPT","ChatGPT csatlakoztatása"),style=MaterialTheme.typography.headlineSmall)
+                            val issue=accessIssue
+                            val recheckOnly=issue!=null && issue!=FailureKind.AUTH
+                            Text(if(checkingAccess || recheckOnly) c.t("ChatGPT access check","ChatGPT-hozzáférés ellenőrzése")
+                                else c.t("Connect ChatGPT","ChatGPT csatlakoztatása"),style=MaterialTheme.typography.headlineSmall)
                             Text(c.t("Reports stay on this device. Live checks send the product input to OpenAI.",
                                 "A jelentések az eszközön maradnak. Éles vizsgálatnál a termékadat az OpenAI-hoz kerül."))
-                            val issue=accessIssue
                             if(issue!=null) {
                                 Text(c.sessionProblem(issue))
-                                OutlinedButton(onClick={accessAttempt++}) { Text(c.t("Check access again","Hozzáférés újraellenőrzése")) }
+                                OutlinedButton(onClick={notice=""; accessAttempt++},enabled=!checkingAccess && !signingIn) {
+                                    Text(c.t("Check access again","Hozzáférés újraellenőrzése"))
+                                }
                             }
+                            if(checkingAccess) LinearProgressIndicator(Modifier.fillMaxWidth())
                             if(!graph.canSignIn) Text(c.t("Official ChatGPT access is not available in this build.",
                                 "Ebben a verzióban nincs hivatalos ChatGPT-hozzáférés."))
-                            Button(onClick={
+                            if(!checkingAccess && !recheckOnly) Button(onClick={
                                 scope.launch {
                                     signingIn=true
                                     Diagnostics.record(DiagnosticEvent.SIGN_IN_STARTED)
@@ -257,6 +271,7 @@ class MainActivity:ComponentActivity() {
                                         }
                                         if(intent!=null) authLauncher.launch(intent) else {
                                             session=graph.sessions.current()
+                                            accessIssue=null
                                             Diagnostics.record(if(session==null) DiagnosticEvent.SIGN_IN_FAILED else DiagnosticEvent.SIGN_IN_OK)
                                             notice=if(session!=null) "" else c.t(
                                                 "ChatGPT access could not be verified. No paid fallback.",
@@ -265,7 +280,8 @@ class MainActivity:ComponentActivity() {
                                     } catch(e:CancellationException) { throw e }
                                     catch(e:ProviderFailure) {
                                         accessIssue=e.kind; Diagnostics.failure(e.kind,e.message)
-                                        notice=c.sessionProblem(e.kind)
+                                        if(e.kind==FailureKind.AUTH) session=null
+                                        notice=if(session==null) "" else c.sessionProblem(e.kind)
                                     }
                                     catch(_:Exception){
                                         Diagnostics.record(DiagnosticEvent.SIGN_IN_FAILED)

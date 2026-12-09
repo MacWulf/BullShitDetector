@@ -1,6 +1,8 @@
 package bsd.app.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
@@ -14,25 +16,28 @@ class PhotoStore(private val context: Context) {
         return id to FileProvider.getUriForFile(context,context.packageName+".photos",file)
     }
     fun valid(id: String): Boolean = file(id)?.let { it.isFile && it.length() in 1..MAX_SIZE } ?: false
-    fun preview(id:String):android.graphics.Bitmap = decode(id,640)
+    fun preview(id:String):Bitmap = decode(id,640)
 
-    private fun decode(id:String,maxEdge:Int):android.graphics.Bitmap {
+    private fun decode(id:String,maxEdge:Int):Bitmap {
         val image=file(id) ?: error("invalid_photo")
         require(valid(id))
-        val bounds=android.graphics.BitmapFactory.Options().apply {inJustDecodeBounds=true}
-        android.graphics.BitmapFactory.decodeFile(image.path,bounds)
-        require(bounds.outWidth>0 && bounds.outHeight>0 && bounds.outWidth.toLong()*bounds.outHeight<=100_000_000L)
-        var sample=1
-        while(bounds.outWidth/sample>maxEdge || bounds.outHeight/sample>maxEdge) sample*=2
-        val options=android.graphics.BitmapFactory.Options().apply {inSampleSize=sample;inPreferredConfig=android.graphics.Bitmap.Config.ARGB_8888}
-        return android.graphics.BitmapFactory.decodeFile(image.path,options) ?: error("invalid_photo")
+        // The platform decoder applies EXIF rotation and reflection to the pixels, not just the preview.
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(image)) { decoder, info, _ ->
+            val (width,height)=info.size.let { it.width to it.height }
+            require(width>0 && height>0 && width.toLong()*height<=100_000_000L)
+            val largest=maxOf(width,height)
+            if(largest>maxEdge) decoder.setTargetSize(
+                (width.toLong()*maxEdge/largest).toInt().coerceAtLeast(1),
+                (height.toLong()*maxEdge/largest).toInt().coerceAtLeast(1))
+            decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+        }
     }
 
     fun dataUrl(id:String):String {
         val bitmap=decode(id,2048)
         try {
             val bytes=java.io.ByteArrayOutputStream()
-            require(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,bytes))
+            require(bitmap.compress(Bitmap.CompressFormat.JPEG,85,bytes))
             require(bytes.size()<=MAX_SIZE)
             return "data:image/jpeg;base64,"+java.util.Base64.getEncoder().encodeToString(bytes.toByteArray())
         } finally {bitmap.recycle()}

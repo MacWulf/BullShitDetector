@@ -111,6 +111,8 @@ class Copy(private val hu:Boolean=false) {
                 t("The current session or selected model is unavailable.","A munkamenet vagy a kiválasztott modell nem érhető el.")
             "invalid_input" -> t("The input is invalid.","A bemenet nem megfelelő.")
             "unexpected_error" -> t("An unexpected error occurred in the app.","Váratlan alkalmazáshiba történt.")
+            AnalysisJob.UNREADABLE_REPORT -> t("This saved report cannot be opened in this version. You can delete it or start a new analysis.",
+                "A mentett jelentés ebben a verzióban nem nyitható meg. Törölheted vagy indíthatsz új elemzést.")
             else -> return null
         }
         return "$step: $reason"
