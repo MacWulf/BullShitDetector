@@ -4,7 +4,7 @@
 
 # BullShitDetector
 
-[![Download Android APK](https://img.shields.io/badge/Download%20Android%20APK-207A49?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MacWulf/BullShitDetector/releases/download/v0.1.0-preview.1/BullShitDetector-0.1.0-preview.1.apk)
+[![Download Android APK](docs/images/download-apk-en.svg)](https://github.com/MacWulf/BullShitDetector/releases/download/v0.1.0-preview.1/BullShitDetector-0.1.0-preview.1.apk)
 
 [Release notes and SHA-256](https://github.com/MacWulf/BullShitDetector/releases/tag/v0.1.0-preview.1)
 

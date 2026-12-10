@@ -4,7 +4,7 @@
 
 # BullShitDetector
 
-[![Android APK letöltése](https://img.shields.io/badge/Android%20APK%20let%C3%B6lt%C3%A9se-207A49?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MacWulf/BullShitDetector/releases/download/v0.1.0-preview.1/BullShitDetector-0.1.0-preview.1.apk)
+[![Android APK letöltése](docs/images/download-apk-hu.svg)](https://github.com/MacWulf/BullShitDetector/releases/download/v0.1.0-preview.1/BullShitDetector-0.1.0-preview.1.apk)
 
 [Kiadási megjegyzések és SHA-256](https://github.com/MacWulf/BullShitDetector/releases/tag/v0.1.0-preview.1)
 
