@@ -4,6 +4,10 @@
 
 # BullShitDetector
 
+[![Download Android APK](https://img.shields.io/badge/Download%20Android%20APK-207A49?style=for-the-badge&logo=android&logoColor=white)](https://github.com/MacWulf/BullShitDetector/releases/download/v0.1.0-preview.1/BullShitDetector-0.1.0-preview.1.apk)
+
+[Release notes and SHA-256](https://github.com/MacWulf/BullShitDetector/releases/tag/v0.1.0-preview.1)
+
 **Check the claims behind a product, not just the label.** BullShitDetector is an experimental Android app that extracts checkable claims from a product and shows what supports each one. Try it with a product name, a product-page link, or a photo of the packaging.
 
 | Scan | Claim-by-claim report |
@@ -18,11 +22,11 @@
 
 English and Hungarian are available for the interface. Check the report and its sources before acting: the app can miss claims, misread packaging, or interpret evidence incorrectly. It is not a safety certification or a substitute for professional advice.
 
-### Install the private Android preview
+### Install the Android preview
 
 - **Requirements:** Android 10 (API 29) or newer. Live checks need internet access and an eligible OpenAI account in a supported sign-in flow. The preview does not include credentials or activate account access.
-- **APK:** Use the signed **Plan Preview** APK built from `main` and supplied privately by the project owner. Open it on Android or install with `adb install -r <path-to-apk>`. Android may ask you to allow installation from the app that opened the file. Only install a build from a trusted source; the preview uses development signing, not a Play Store production key. Updates require compatible signing.
-- **Variants are not interchangeable.** `planPreview` is the private experimental OpenAI Plan Flow build. `debug` is a synthetic demo with fixture data and no live fact-checking. The default `release` build has live OpenAI disabled unless the builder configures an approved client. An installable preview does not establish that fresh sign-in, access revocation, every Android device, or public distribution has been verified.
+- **APK:** Download the signed **Plan Preview** APK from the [GitHub pre-release](https://github.com/MacWulf/BullShitDetector/releases/tag/v0.1.0-preview.1). Open it on Android or install with `adb install -r <path-to-apk>`. Android may ask you to allow installation from the app that opened the file. Only install a build from a trusted source; the preview uses development signing, not a Play Store production key. Updates require compatible signing.
+- **Variants are not interchangeable.** `planPreview` is the experimental OpenAI Plan Flow build. `debug` is a synthetic demo with fixture data and no live fact-checking. The default `release` build has live OpenAI disabled unless the builder configures an approved client. An installable preview does not establish that fresh sign-in, access revocation, every Android device, or public distribution has been verified.
 
 ### Privacy
 
@@ -33,7 +37,7 @@ Reports and scan history are stored on the device and can be deleted from Histor
 Use JDK 17, Gradle 8.9 and Android SDK Platform 35. From the repository root:
 
 ```sh
-gradle :app:assemblePlanPreview   # Private personal preview
+gradle :app:assemblePlanPreview   # Personal-use preview
 gradle :app:assembleDebug         # Synthetic demo
 gradle :core:test                # Core unit tests
 ```
