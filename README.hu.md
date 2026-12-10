@@ -1,5 +1,3 @@
-# ⚠️ FEJLESZTÉS ALATT — NEM MŰKÖDŐ KIADÁS
-
 [English version](README.md)
 
 <img src="docs/images/launcher-icon.png" alt="A BullShitDetector ikonja: nagyító, zöld pipa és kaki emoji" width="104">

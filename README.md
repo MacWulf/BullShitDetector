@@ -1,5 +1,3 @@
-# ⚠️ WORK IN PROGRESS — NOT A WORKING RELEASE
-
 [Magyar változat](README.hu.md)
 
 <img src="docs/images/launcher-icon.png" alt="BullShitDetector icon: a magnifying glass, a green check and a poop emoji" width="104">
