@@ -1,0 +1,31 @@
+# BSD-1 — Phase 1 branch-wide reuse audit (2026-12-08)
+Ticket: BSD-1
+Decision: NO-GO
+Sources: Jira and repository evidence: [BSD-1](https://wolfprojects.atlassian.net/browse/BSD-1), [BSD-25](https://wolfprojects.atlassian.net/browse/BSD-25), [PR #3](https://github.com/MacWulf/BullShitDetector/pull/3), [policy](../policies/reuse-first.md), [implementation traceability](../architecture/development-handoff.md), [CI 48089299971](https://github.com/MacWulf/BullShitDetector/actions/runs/48089299971). Audited source ref: 76676b625f34f6d28281870bf5a1d9a471bda7f8; 104 changed files, 86 commits. This is a retrospective inventory, not evidence that every research step preceded implementation.
+Candidates: Existing AppAuth and Nimbus OIDC libraries; official Responses SDK and web/image tools; AndroidX Compose/Material, Activity Result/FileProvider/BitmapFactory, Room, WorkManager, Kotlin coroutines and serialization; existing app adapters, decision engine, persistence, diagnostic and UI primitives; GitHub Actions and emulator runner. See linked records below for alternatives considered and constraints. Missing per-ticket records are explicitly open.
+Applicability: Private planPreview and synthetic debug are separate; standard release remains locked by default. Existing code covers shared camera/name/link processing, progressive findings, persistence and deterministic policy. Live acceptance, source-quality validation and production auth eligibility are not established by mocks.
+Security: Existing app-private stores, Android Keystore, PKCE/state/nonce, account partition, no paid fallback and explicit transcript export. Full security/permission and live grant/revoke/refresh audit remains open. Preview loopback listener uses MockWebServer only in planPreview; production distribution and official native client eligibility remain unverified.
+License: No aggregate dependency or transitive license audit evidenced. Individual records cite existing AndroidX, Kotlin, AppAuth Apache-2.0 and other dependencies; unresolved SDK, third-party and transitive terms must be verified before closing.
+Maintenance: Existing reusable platform components and pinned dependencies; lifecycle, upstream maintenance and version audit still incomplete. The old branch-filter omission was fixed by BSD-74; current hosted CI status is tracked separately and is not an acceptance pass.
+Compatibility: Android API 29 minimum, API 35 target, JDK 17; hosted API 35 demo passed, owner-confirmed physical camera basic smoke and two gallery cases recorded. Full device/OS and input matrix not proven.
+Cost: No new service or paid fallback authorized; current plan usage is limited to the authorized preview; full cost/eligibility validation remains open.
+Rationale: Consolidate actual reuse evidence without retroactively inventing approval or treating code presence as proof. Retain gate closed until every applicable implementation ticket has verified decision, alternatives, approval where required and test evidence.
+Approval: N/A — NO-GO. [Owner decision 21328](https://wolfprojects.atlassian.net/browse/BSD-1#comment-21328) permits out-of-order independent development, not unapproved BUILD exceptions or release acceptance.
+
+## Traceability and open items
+| Scope | Existing evidence | Outstanding |
+|---|---|---|
+| BSD-2/10 auth | [BSD-2](BSD-2.md), [product preview](BSD-2-product-preview.md), [plan flow](BSD-2-plan-flow-validation.md); AppAuth/Nimbus and official SDK | Production client/entitlement, live lifecycle, per-ticket completeness |
+| BSD-3/7/8/9/13–20 evidence and core | Handoff and core/provider code; [BSD-58](BSD-58.md), [BSD-59](BSD-59.md), [BSD-64](BSD-64.md)–[BSD-70](BSD-70.md) follow-up records | Original ticket-specific reuse/approval records, source matrix, evidence and deterministic acceptance |
+| BSD-4/5/6/47 platform and lifecycle | Handoff, build files, AndroidX, [BSD-52](BSD-52.md), [BSD-52 local](BSD-52-local-diagnostics.md), [BSD-71 smoke](BSD-71-smoke.md) | Dependency audit, security/lifecycle, CI gap, original per-ticket decisions |
+| BSD-11/12 input | [BSD-11](BSD-11.md), Activity Result and shared pipeline | BSD-12 reuse decision; live name/link and camera edge cases |
+| BSD-21/22/23/24 persistence, progress, language | Handoff; [BSD-53](BSD-53.md), [BSD-54](BSD-54.md), [BSD-55](BSD-55.md), [BSD-56](BSD-56.md), [BSD-57](BSD-57.md), [BSD-72](BSD-72.md), [BSD-73](BSD-73.md) | Ticket-specific traceability and mandatory acceptance; multi-product excluded by owner |
+| BSD-46 UI | [BSD-46](BSD-46.md), existing Compose/Material | Full approved scope, acceptance and accessibility |
+| BSD-71 consolidation | [BSD-71](BSD-71.md), [smoke](BSD-71-smoke.md) | Verify CI for consolidated branch |
+| BSD-26/27 phase 2 foundations | Handoff documents draft code only | No activation or acceptance before BSD-25; separate reuse records |
+| BSD-25/29–44 acceptance | [BSD-25](https://wolfprojects.atlassian.net/browse/BSD-25) | Full mandatory matrix; optional/multi-product exceptions only as explicitly approved |
+
+Follow-up records exist for BSD-65, 66, 67, 68, 69, 70, 71, 72 and 73; BSD-67 explicitly records a failed experiment and removal. Existence of these records is not a blanket verification of their fields or approvals. The initial handoff lists missing functionality and no initial tests; documentation must be reconciled with subsequent commits. No claim is made that every changed line has received review.
+
+## Test evidence
+CI 48089299971: debug demo build/core tests/debug lint/release compilation/hosted API 35 demo smoke PASS; planPreview build/test and plan-flow-smoke SKIPPED. Demo smoke exercises synthetic name/link, details and restart/history only. PR reports 66 JVM and 12 Android mock/fixture tests; these counts are reported evidence, not newly executed here. [BSD-31 physical gallery](https://wolfprojects.atlassian.net/browse/BSD-31#comment-21449) and [owner camera basic smoke](https://wolfprojects.atlassian.net/browse/BSD-31#comment-21451) retained, no duplicate execution. No physical device or authorized session available in this audit environment; adb/Gradle not installed. Remaining live matrix and camera/permission/auth/quota/network/error acceptance BLOCKED/NOT RUN. Do not mark the PR checklist fully checked or merge.

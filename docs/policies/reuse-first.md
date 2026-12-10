@@ -15,3 +15,7 @@ A BSD-2-ben validált hivatalos Sign in with ChatGPT integráció és annak doku
 
 ## Enforcement
 A PR-címben egy elsődleges BSD-kulcs legyen; a PR-leírásban a megfelelő Jira-link, a reuse record útvonala és a négy kitöltött ellenőrzőpont szerepeljen. A record kötelező mezői a sablonban találhatók. A policy check sikeressége nem helyettesíti a review-t. A workflow/validator módosítása maga is review-köteles; a main védelmét külön be kell állítani.
+
+
+### Egyszeri első fázisú konszolidáció
+A [PR #3](https://github.com/MacWulf/BullShitDetector/pull/3) (eredeti repó, `develop/bsd-phase-1` → `main`, BSD-1) történeti ág-auditjára külön szerkezeti szabály vonatkozik. A BSD-1 irányelv, nem termékelfogadási kritérium. A történeti `NO-GO` döntés, az audit hiányai és a nem teljesített pontok változatlanul láthatók; nem kapnak hamis PASS-t. A normál Jira- és auditlink mellé a PR a [tulajdonosi scope-döntést](https://wolfprojects.atlassian.net/browse/BSD-45#comment-21476) és a [BSD-25 termékelfogadást](https://wolfprojects.atlassian.net/browse/BSD-25) hivatkozza. A check a hivatkozások szerkezetét vizsgálja, nem a jóváhagyás vagy a termékteszt teljesülését. Egyetlen más PR-ra nem vonatkozik; a normál reuse-szabályok, a BSD-2 hitelesítési feltételei, a kódreview és a tényleges tesztek megmaradnak.

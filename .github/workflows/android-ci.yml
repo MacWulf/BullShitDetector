@@ -1,0 +1,247 @@
+name: Android development CI
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'core/**'
+      - 'provider-openai/**'
+      - 'sdk-openai/**'
+      - '**.gradle.kts'
+      - 'gradle.properties'
+      - 'scripts/android_demo_smoke.py'
+      - 'scripts/android_plan_flow_smoke.py'
+      - 'scripts/test_android_plan_flow_smoke.py'
+      - '.github/workflows/android-ci.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK 35 components
+        shell: bash
+        run: |
+          SDK_MANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path "*/bin/sdkmanager" | sort -V | tail -n 1)"
+          fi
+          test -x "$SDK_MANAGER"
+          "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Core tests and debug lint
+        if: ${{ !cancelled() }}
+        run: gradle :core:test :app:lintDebug :app:testDebugUnitTest --no-daemon
+      - name: Test release variant compilation separately
+        if: ${{ !cancelled() }}
+        run: gradle :provider-openai:compileKotlin :sdk-openai:compileJava :app:assembleRelease --no-daemon
+      - name: Compile and test BSD app with Token Sharing
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'poc/bsd-2-') || (github.base_ref == 'main' && github.head_ref == 'develop/bsd-phase-1'))) }}
+        run: gradle :sdk-openai:test :provider-openai:test :app:testPlanPreviewUnitTest :app:lintPlanPreview --no-daemon
+
+  demo-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK 35 components
+        shell: bash
+        run: |
+          SDK_MANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path "*/bin/sdkmanager" | sort -V | tail -n 1)"
+          fi
+          test -x "$SDK_MANAGER"
+          "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: true
+      - name: Build the Demo APK on the smoke runner
+        run: gradle :app:assembleDebug --no-daemon
+      - name: Record exact Demo APK SHA-256
+        id: apk-hash
+        shell: bash
+        run: |
+          sha256sum app/build/outputs/apk/debug/app-debug.apk > apk.sha256
+          cat apk.sha256
+      - name: Enable KVM for the hosted Android emulator
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-bsd-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          if [ -c /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+          else
+            echo "KVM device unavailable; permit software CPU emulation"
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
+      - name: Run the exact Demo APK on fresh Android API 35
+        id: smoke
+        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
+          script: sha256sum --check --strict apk.sha256 && python3 scripts/android_demo_smoke.py app/build/outputs/apk/debug/app-debug.apk smoke-evidence
+      - name: Upload tested Demo APK and checksum (optional)
+        id: apk-upload
+        if: ${{ success() && steps.smoke.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-debug-apk-attempt-${{ github.run_attempt }}
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            apk.sha256
+          if-no-files-found: error
+          retention-days: 2
+      - name: Upload Demo smoke evidence (optional)
+        id: evidence-upload
+        if: ${{ !cancelled() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-smoke-evidence-attempt-${{ github.run_attempt }}
+          path: smoke-evidence/
+          if-no-files-found: warn
+          retention-days: 2
+      - name: Report Demo smoke and artifact results separately
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          APK_ARTIFACT_ID: ${{ steps.apk-upload.outputs.artifact-id }}
+          EVIDENCE_ARTIFACT_ID: ${{ steps.evidence-upload.outputs.artifact-id }}
+        run: |
+          {
+            echo "### Demo smoke"
+            printf 'Smoke: %s\n\n' "${SMOKE_OUTCOME:-not run}"
+            if [ -f apk.sha256 ]; then
+              printf 'APK SHA-256: `%s`\n\n' "$(cut -d ' ' -f1 apk.sha256)"
+            fi
+            printf 'Downloadable APK artifact: %s\n\n' "${APK_ARTIFACT_ID:-not available}"
+            printf 'Downloadable test evidence: %s\n' "${EVIDENCE_ARTIFACT_ID:-not available}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$SMOKE_OUTCOME" == success && ( -z "$APK_ARTIFACT_ID" || -z "$EVIDENCE_ARTIFACT_ID" ) ]]; then
+            echo "::warning::Smoke passed; one or more optional uploads are unavailable. See the upload step logs."
+          fi
+
+  plan-flow-smoke:
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'poc/bsd-2-flow-') || (github.base_ref == 'main' && github.head_ref == 'develop/bsd-phase-1'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK 35 components
+        shell: bash
+        run: |
+          SDK_MANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path "*/bin/sdkmanager" | sort -V | tail -n 1)"
+          fi
+          test -x "$SDK_MANAGER"
+          "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: true
+      - name: Replay captured Android picker controls
+        run: python3 -m unittest discover -s scripts -p test_android_plan_flow_smoke.py -v
+      - name: Build the Private Plan Flow APK on the smoke runner
+        run: gradle :app:assemblePlanPreview --no-daemon
+      - name: Record exact Private Plan Flow APK SHA-256
+        id: apk-hash
+        shell: bash
+        run: |
+          sha256sum app/build/outputs/apk/planPreview/app-planPreview.apk > apk.sha256
+          cat apk.sha256
+      - name: Enable KVM for the hosted Android emulator
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-bsd-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          if [ -c /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+          else
+            echo "KVM device unavailable; permit software CPU emulation"
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
+      - name: Run the exact Private Plan Flow APK on fresh Android API 35
+        id: smoke
+        uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
+          script: sha256sum --check --strict apk.sha256 && python3 scripts/android_plan_flow_smoke.py app/build/outputs/apk/planPreview/app-planPreview.apk plan-flow-evidence
+      - name: Upload tested Private Plan Flow APK and checksum (optional)
+        id: apk-upload
+        if: ${{ success() && steps.smoke.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: bsd-plan-preview-apk-attempt-${{ github.run_attempt }}
+          path: |
+            app/build/outputs/apk/planPreview/app-planPreview.apk
+            apk.sha256
+          if-no-files-found: error
+          retention-days: 2
+      - name: Upload Private Plan Flow smoke evidence (optional)
+        id: evidence-upload
+        if: ${{ !cancelled() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: plan-flow-smoke-evidence-attempt-${{ github.run_attempt }}
+          path: plan-flow-evidence/
+          if-no-files-found: warn
+          retention-days: 2
+      - name: Report Private Plan Flow smoke and artifact results separately
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          APK_ARTIFACT_ID: ${{ steps.apk-upload.outputs.artifact-id }}
+          EVIDENCE_ARTIFACT_ID: ${{ steps.evidence-upload.outputs.artifact-id }}
+        run: |
+          {
+            echo "### Private Plan Flow smoke"
+            printf 'Smoke: %s\n\n' "${SMOKE_OUTCOME:-not run}"
+            if [ -f apk.sha256 ]; then
+              printf 'APK SHA-256: `%s`\n\n' "$(cut -d ' ' -f1 apk.sha256)"
+            fi
+            printf 'Downloadable APK artifact: %s\n\n' "${APK_ARTIFACT_ID:-not available}"
+            printf 'Downloadable test evidence: %s\n' "${EVIDENCE_ARTIFACT_ID:-not available}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$SMOKE_OUTCOME" == success && ( -z "$APK_ARTIFACT_ID" || -z "$EVIDENCE_ARTIFACT_ID" ) ]]; then
+            echo "::warning::Smoke passed; one or more optional uploads are unavailable. See the upload step logs."
+          fi
