@@ -13,7 +13,7 @@ This is development evidence, not release approval. A mock, skipped job, or owne
 
 ## Current development checks
 
-- [BSD-74](https://wolfprojects.atlassian.net/browse/BSD-74): the consolidated same-repository private PR to main now has Token Sharing build/test/lint and exact Plan Preview APK smoke configured. The build checksum is checked after download and before smoke. This CI smoke is account-free and does not verify live access. Check the latest PR run for its actual outcome.
+- [BSD-74](https://wolfprojects.atlassian.net/browse/BSD-74): the consolidated same-repository private PR to main now has Token Sharing build/test/lint and exact Plan Preview APK smoke configured. Each emulator job now builds its APK on its own runner, records its SHA-256, and checks that same file immediately before the existing smoke script installs it. APK and evidence uploads are optional and attempted after smoke; upload availability is reported separately from the required test result. This CI smoke is account-free and does not verify live access. Check the latest PR run for its actual outcome.
 - [BSD-31](https://wolfprojects.atlassian.net/browse/BSD-31): physical camera boundary cases and exact identification still need individual evidence. Keep live, fixture and skipped results separate.
 - Keep the [BSD-25](https://wolfprojects.atlassian.net/browse/BSD-25) and [BSD-28](https://wolfprojects.atlassian.net/browse/BSD-28) acceptance gates closed until all required evidence and review exist.
 
