@@ -2,7 +2,7 @@
 
 Ticket: BSD-46
 Decision: INTEGRATE
-Sources: [Jira](https://wolfprojects.atlassian.net/browse/BSD-46), [approved prototype](https://github.com/MacWulf/BullShitDetector/blob/a436bb83e8fdb9cb88a4a152217ecb2cbb62eb2f/docs/design/BullShitDetector-UI-UX-v1.html), [Material 3 components](https://developer.android.com/develop/ui/compose/designsystems/material2-material3), [bounded Android bitmap decoding](https://developer.android.com/topic/performance/graphics/load-bitmap.html).
+Sources: Jira and primary documentation: [Jira](https://wolfprojects.atlassian.net/browse/BSD-46), [approved prototype](https://github.com/MacWulf/BullShitDetector/blob/a436bb83e8fdb9cb88a4a152217ecb2cbb62eb2f/docs/design/BullShitDetector-UI-UX-v1.html), [Material 3 components](https://developer.android.com/develop/ui/compose/designsystems/material2-material3), [bounded Android bitmap decoding](https://developer.android.com/topic/performance/graphics/load-bitmap.html).
 Candidates: Existing Kotlin/Compose screen, Material 3 card/navigation/dialog components, Activity Result camera and picker, existing app-private PhotoStore and Android BitmapFactory. Reusing the HTML directly as a WebView would duplicate Android state, input handoffs and accessibility paths.
 Applicability: Reuse the native shell and the existing job/state model, adapt the prototype’s information architecture, and reuse bounded bitmap decoding for the local photo preview.
 Security: No new permission, service, network path, dependency or photo retention. Source details are read-only; synthetic sources cannot appear as usable web citations.
