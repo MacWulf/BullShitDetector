@@ -4,6 +4,10 @@
 
 # BullShitDetector
 
+[![Android APK letöltése](docs/images/download-apk-hu.svg)](https://github.com/MacWulf/BullShitDetector/releases/download/v0.1.0-preview.1/BullShitDetector-0.1.0-preview.1.apk)
+
+[Kiadási megjegyzések és SHA-256](https://github.com/MacWulf/BullShitDetector/releases/tag/v0.1.0-preview.1)
+
 **Nézd meg, mi áll a termékígéretek mögött.** A BullShitDetector egy kísérleti androidos alkalmazás. Kiemeli a termékről tett, ellenőrizhető állításokat, és megmutatja, mi támasztja alá őket. Terméknévvel, termékoldal linkjével vagy a csomagolásról készült fotóval indíthatsz ellenőrzést.
 
 | Ellenőrzés | Jelentés állításonként |
@@ -18,11 +22,11 @@
 
 A felület angolul és magyarul használható. Döntés előtt nézd meg a forrásokat: az app kihagyhat állításokat, félreolvashatja a csomagolást, vagy tévesen értelmezheti a bizonyítékokat. A jelentés nem biztonsági tanúsítvány, és nem helyettesíti a szakértői tanácsot.
 
-### Privát androidos előnézet telepítése
+### Az androidos előnézet telepítése
 
 - **Feltételek:** Android 10 (API 29) vagy újabb. Az élő ellenőrzéshez internetkapcsolat és a támogatott bejelentkezési módra jogosult OpenAI-fiók kell. Az előnézet nem tartalmaz belépési adatokat, és nem ad fiókhozzáférést.
-- **APK:** A projekt tulajdonosától privát úton kapott, a `main` ágból készült, aláírt **Plan Preview** APK-t használd. Nyisd meg Androidon, vagy telepítsd az `adb install -r <apk-eleresi-utja>` paranccsal. Az Android engedélyt kérhet az APK-t megnyitó alkalmazás számára. Kizárólag megbízható forrásból telepíts: az előnézet fejlesztői kulccsal van aláírva, nem Play Áruházbeli kiadói kulccsal. A frissítéshez kompatibilis aláírás kell.
-- **A változatok különböznek.** A `planPreview` az OpenAI Plan Flow-t használó kísérleti privát előnézet. A `debug` szintetikus tesztadatokkal működő demó, élő ellenőrzés nélkül. Az alapértelmezett `release` buildben az élő OpenAI-kapcsolat ki van kapcsolva, amíg a build készítője nem állít be jóváhagyott klienst. A telepíthetőség nem igazolja az új bejelentkezést, a hozzáférés visszavonását, az összes Android-eszközzel való kompatibilitást vagy a nyilvános terjeszthetőséget.
+- **APK:** Töltsd le az aláírt **Plan Preview** APK-t a [GitHub-előzetesből](https://github.com/MacWulf/BullShitDetector/releases/tag/v0.1.0-preview.1). Nyisd meg Androidon, vagy telepítsd az `adb install -r <apk-eleresi-utja>` paranccsal. Az Android engedélyt kérhet az APK-t megnyitó alkalmazás számára. Kizárólag megbízható forrásból telepíts: az előnézet fejlesztői kulccsal van aláírva, nem Play Áruházbeli kiadói kulccsal. A frissítéshez kompatibilis aláírás kell.
+- **A változatok különböznek.** A `planPreview` az OpenAI Plan Flow-t használó kísérleti előnézet. A `debug` szintetikus tesztadatokkal működő demó, élő ellenőrzés nélkül. Az alapértelmezett `release` buildben az élő OpenAI-kapcsolat ki van kapcsolva, amíg a build készítője nem állít be jóváhagyott klienst. A telepíthetőség nem igazolja az új bejelentkezést, a hozzáférés visszavonását, az összes Android-eszközzel való kompatibilitást vagy a nyilvános terjeszthetőséget.
 
 ### Adatkezelés
 
@@ -33,7 +37,7 @@ A jelentések és az előzmények a készüléken tárolódnak, és az Előzmén
 JDK 17, Gradle 8.9 és Android SDK Platform 35 szükséges. A repó gyökérkönyvtárából:
 
 ```sh
-gradle :app:assemblePlanPreview   # Privát előnézet saját használatra
+gradle :app:assemblePlanPreview   # Előnézet saját használatra
 gradle :app:assembleDebug         # Szintetikus demó
 gradle :core:test                # A magmodul egységtesztjei
 ```
